@@ -339,6 +339,7 @@ default; `src/config.rs` is the reference.
 | `[server]` | Listener, identity (`domain`, `port`, `aliases`), trusted proxies, metrics listener, drain |
 | `[store]` | Database path, retention, size cap, group commit, readers, vacuum hour |
 | `[store.icp]` | Keep the mail in an ICP store canister instead of SQLite (build with `--features icp`; [docs/operating.md](docs/operating.md#11-the-icp-store)) |
+| `[push]` | Tell a push gateway about mail nobody collects (build with `--features push`; [docs/operating.md](docs/operating.md#12-push-notifications)) |
 | `[protocol]` | Challenge interval, `GetVersion` answer, cancel and mux/1 switches, timeouts, watchdog |
 | `[limits]` | Sizes, rates per network prefix and per sender, socket and mailbox caps |
 | `[federation]` | Forwarding on or off, allow and deny lists, peer URLs, timeouts |

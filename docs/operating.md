@@ -508,3 +508,25 @@ Tests: `tools/icp-local` runs a local PocketIC with a store canister per request
 `POCKET_IC_BIN` (the pocket-ic server) and `EPICMAIL_TEST_ICP_WASM` (the canister wasm) set,
 `EPICMAIL_TEST_STORE=icp cargo test --features icp --test loopback` runs the loopback suite on
 the ICP store. Three tests that need the SQLite file or a later clock skip there.
+
+## 12. Push notifications
+
+With `[push]` set, the relay tells a push gateway when mail is waiting for a mailbox whose wallet asked for it, so a phone can be woken without holding a socket open. The wire side (`push/1`) is in [mux-1.md](mux-1.md#10-extension-push1-wake-a-phone-through-a-push-gateway). The binary needs the `push` feature: `cargo build --release --features push`. The default build has none of this code and refuses a config that sets `[push]` as an unknown field.
+
+```toml
+[push]
+gateway = "https://push.example.org"   # required; https, or http to a loopback address (tests)
+# db = "/var/lib/epicmail/epicmail-push.db"   # default: epicmail-push.db next to the store file
+delay_min_s = 3         # wait before a notify, so an awake wallet collects first
+delay_max_s = 10
+holder_check_s = 30     # a socket holds the mailbox: look again this long after the mail arrived
+min_interval_s = 60     # at most one notify per mailbox in this time
+expire_days = 30        # delete subscriptions not refreshed for this long
+```
+
+The settings are checked at start (`check-config` too): the gateway must be an `https://` URL, or `http://` to `localhost`, `127.0.0.0/8` or `::1`, with no credentials, query or fragment; `delay_min_s` must not exceed `delay_max_s`; every wait is at most 3600 s; `expire_days` is at least 1. The relay calls only this host, with POST `<gateway>/v1/notify` and the body `{"push_id":"..."}`, follows no redirects and ignores proxy variables. A 202 is success, a 410 deletes the subscription, any other answer or a failure is counted and dropped: the relay does not retry, and a slow gateway never delays a post (10 s per call, 16 calls at a time).
+
+Subscriptions are in their own SQLite file (`db`), not the store file or the canister, so they work with the SQLite and the ICP store alike. Expired ones are deleted by the housekeeping loop (every 15 s). A backup of the store does not need this file; losing it means wallets must send `PushSet` again.
+
+Metrics: `epicbox_push_notify_total{result}` (`sent`, `gone`, `rejected`, `failed`, `overload`) and `epicbox_push_subscriptions`. Logs name the gateway host at start and carry no `push_id` and no full mailbox key. A rising `failed` or `rejected` means the gateway is down or refusing; `overload` means more than 20 000 checks are waiting and new ones are dropped.
+

@@ -38,6 +38,7 @@ A client that does not ask for mux/1 sees plain 3.0.0. A relay that does not off
 | `post_refused` | InvalidRequest | PostSlate refused; `description` says why |
 | `bad_request` | InvalidRequest | `CancelTx` with a missing or invalid address, `epicboxtxid` or signature field (txcancel/1) |
 | `cancel_failed` | UnknownError | store error during `CancelTx`; nothing was recorded and it can be retried (txcancel/1) |
+| `push_gateway` | InvalidRequest | `PushSet` names a gateway that is not this relay's (push/1, section 10) |
 | `internal` | UnknownError | store error; the frame had no effect and can be retried |
 
 A mux/1 frame type sent on a socket that did not negotiate mux/1 is ignored, as the classic protocol ignores unknown types. A frame larger than the frame limit closes the socket. A socket that sends 8 signatures that do not verify (Attach entries, PostSlate, CancelTx) is closed with code 4003, "Too many failed signatures.". A `wrong_host` entry does not count. An Attach entry for a mailbox the socket already holds, and the socket's first signed frame, are not refused by the per-prefix signature limits.
@@ -341,3 +342,63 @@ this extension the signature also names the relay the wallet meant to reach.
   the bare challenge for those mailboxes once.
 - Before `accept_bare_attach` is turned off, every name wallets dial (onion included) must be in
   `server.aliases`.
+
+## 10. Extension push/1: wake a phone through a push gateway
+
+A phone cannot hold a socket open. With `push/1` a wallet's service registers an opaque `push_id` for its mailboxes. When mail arrives for one of them and nobody collects it, the relay tells the operator's push gateway, and the gateway wakes the phone. The notice carries the `push_id` and nothing else: no mailbox, sender or payload. The phone then connects and collects as usual. `push/1` is additive: a session that does not ask for it behaves exactly as described above, and mux/1 stays frozen.
+
+### Negotiation
+
+```json
+{"type":"ClientDetails","protocol_version":"3.0.0","ext":["mux/1","push/1"]}
+{"type":"Ok","ext":["mux/1","push/1"],"challenge":"...","limits":{...}}
+```
+
+The relay lists `push/1` in `ext` only when the client asked for it, the socket became mux/1, and the relay has push turned on (a build with the `push` feature and a `[push]` section). The info document lists it as `features.push/1` with the gateway host:
+
+```json
+"push/1": {"gateway": "push.example.org"}
+```
+
+A client sends the gateway it got from the wallet's own push registration; the relay accepts the frames below only for its own gateway. Without `push/1` in the `Ok`, `PushSet` and `PushClear` get `Error` with `code: "unknown_type"`.
+
+### PushSet
+
+```json
+{"type":"PushSet","ref":"p1","gateway":"push.example.org","push_id":"<43 chars>","mailboxes":["<key>", "..."]}
+{"type":"Ok","ref":"p1","push":["<key>"]}
+```
+
+- `gateway` is the host (with the port if it is not the default) from the info document, compared without case. Another value gets `push_gateway`.
+- `push_id` is 43 characters of `[A-Za-z0-9_-]`, the unpadded base64url of 32 random bytes the gateway issued. Anything else gets `bad_frame`.
+- `mailboxes` is a list of 1 to `mailboxes_per_socket` bare keys. A missing, empty or longer list, or a non-string entry, gets `bad_frame`.
+- The relay sets the `push_id` for those keys that are attached on this socket and skips the others. `push` in the `Ok` lists the keys it set, in the order sent. A key that is not attached is not an error and is not named in the answer.
+- A new `PushSet` for a key replaces its `push_id`. Each `PushSet` also refreshes the subscription's age: the relay deletes a subscription that has not been refreshed for `push.expire_days` (default 30), so a client repeats it at least that often, for example each time it attaches.
+- The `Ok` is sent after the rows are committed. A store error gets `internal`; nothing was changed and it can be retried.
+
+### PushClear
+
+```json
+{"type":"PushClear","ref":"p2","mailboxes":["<key>", "..."]}
+{"type":"Ok","ref":"p2"}
+```
+
+Deletes the subscription of each listed key that is attached on this socket. Keys that are not attached, or have no subscription, are ignored. `mailboxes` follows the same rule as in `PushSet`. The `Ok` is sent after the commit.
+
+A subscription is a row in the relay's own push database, keyed by mailbox. It survives a relay restart and is not tied to the socket or the resume token: closing the socket leaves it in place, and that is the point. The gateway can also end it: when the gateway answers a notify with 410 (the `push_id` is unknown), the relay deletes the row.
+
+### When the relay notifies
+
+For mail it has just stored for a mailbox with a subscription, the relay waits a random time between `push.delay_min_s` and `push.delay_max_s` (default 3 to 10 s), so an awake wallet collects first. Then:
+
+- if the mailbox no longer has unacknowledged mail, nothing is sent;
+- if a socket holds the mailbox, the relay waits until `push.holder_check_s` (default 30 s) after the mail arrived and looks again; a holder that has acknowledged the mail ends it;
+- otherwise it posts `{"push_id":"..."}` to `<gateway>/v1/notify`. A 202 is success.
+
+Mail that arrives while a check is waiting adds no check of its own, and a mailbox is notified at most once per `push.min_interval_s` (default 60 s): a notify that falls inside the interval waits for it and then looks again. The relay does not retry a failed call; the next mail tries again. Slow or failing gateways never delay a post: the call runs after the post has been answered, with a 10 s timeout, and at most 16 calls at a time.
+
+### Limits and privacy
+
+- At most 30 `PushSet` and `PushClear` frames per socket per minute, then `rate_limited` with `retry_after`.
+- The relay keeps the `push_id` and the mailbox key in its push database, and the time of the last `PushSet`. Logs carry neither the `push_id` nor a full key.
+- The gateway learns that some mailbox of that `push_id` has mail, and when. It sees no key, sender or content. The relay operator already knows the timing; the gateway's operator is the same party in the default setup, and a different one only if the relay's operator points `push.gateway` elsewhere.

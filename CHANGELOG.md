@@ -5,6 +5,14 @@ release reads the data of every earlier one.
 
 ## Unreleased
 
+- Push notifications, an optional build (`--features push`): with `[push]` set, the relay tells a
+  push gateway when mail waits for a mailbox whose wallet asked for it, so a phone can be woken.
+  A mux/1 client negotiates the extension `push/1` and registers an opaque `push_id` with
+  `PushSet` and `PushClear` ([mux-1.md](docs/mux-1.md#10-extension-push1-wake-a-phone-through-a-push-gateway)).
+  The notice goes out after a short random delay, only if the mail is still unacknowledged, and
+  carries the `push_id` alone. Subscriptions are in their own SQLite file. New metrics:
+  `epicbox_push_notify_total` and `epicbox_push_subscriptions`. The default build is unchanged
+  and refuses a `[push]` section; nothing in the data or on the wire changes without it.
 - The protocol rules that need no clock, store or network moved into a workspace crate,
   `crates/epicmail-core` 0.1.0: addresses and domain names, signature checks, txid and msgid
   formats, the texts clients sign, the refusal texts, the pure steps of PostSlate, the

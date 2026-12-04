@@ -22,6 +22,7 @@ All of it shares one `Relay` value (`src/relay/mod.rs`).
 | `store/mod.rs` | The `Store` trait and its record types |
 | `store/sqlite.rs` | The SQLite implementation |
 | `forward.rs` | Delivery to other relays |
+| `push/` | Feature `push`: the subscription database, the gateway client and the notifier that tells a push gateway about mail nobody collects (`relay/session/push.rs` handles `push/1`) |
 | `limits.rs` | Rate limits and socket counts per IP prefix |
 | `crates/epicmail-core` | The pure protocol rules shared with an ICP canister: addresses, signatures, ids, signed texts, refusal texts, the pure steps of PostSlate, transaction and cap rules, default limits. No clock, store or network; builds for wasm32 with `--no-default-features --features k256` |
 | `address.rs`, `sig.rs` | Re-exports of `epicmail-core`: the address grammar and signature checks, both matching the stock relay |
@@ -151,6 +152,7 @@ requests) and one housekeeping loop:
 - every minute: prune idle rate-limit buckets and expired mux/1 resume tokens;
 - at start and every 5 minutes: delete expired messages, forwards, cancel records, used `/v1`
   challenges and transaction links;
+- every 15 s, with `[push]`: delete push subscriptions not refreshed for `push.expire_days`, forget idle notifier state and set the subscriptions gauge;
 - once a day at `store.vacuum_hour_utc`: incremental vacuum.
 
 On SIGTERM the relay refuses new sockets, `/ready` reports not ready, mux/1 sockets get
@@ -199,5 +201,4 @@ built, the safe shape is narrow and off by default:
 
 The core already has what this needs: `post_slate` wakes listeners right after each commit
 (`relay/post.rs`), which is where a notifier would be called, and the store can answer which
-mailboxes have waiting mail. Phones need a different path (Web Push), which
-would share the outbound client and the address checks.
+mailboxes have waiting mail.
