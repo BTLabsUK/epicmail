@@ -14,6 +14,8 @@ pub mod logfile;
 pub mod logging;
 pub mod metrics;
 pub mod migrate;
+#[cfg(feature = "push")]
+pub mod push;
 pub mod relay;
 pub mod sig;
 pub mod store;

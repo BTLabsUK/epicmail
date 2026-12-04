@@ -21,6 +21,10 @@ pub struct Config {
     pub http_api: HttpApi,
     pub log: Log,
     pub test: TestCfg,
+    /// `[push]`: hints to a push gateway for phones. Needs a binary built with the `push`
+    /// feature; absent means off.
+    #[cfg(feature = "push")]
+    pub push: Option<crate::push::PushCfg>,
 }
 
 /// `[server]`: listeners and the relay's identity.
@@ -484,6 +488,10 @@ impl Config {
         if let Some(icp) = &self.store.icp {
             icp.validate()?;
         }
+        #[cfg(feature = "push")]
+        if let Some(push) = &self.push {
+            push.validate()?;
+        }
         if self.protocol.challenge_interval_s < 5 {
             bail!("protocol.challenge_interval_s must be at least 5");
         }
@@ -725,6 +733,14 @@ listen_typo = 1
 ",
         );
         assert!(err.is_err());
+    }
+
+    /// The default build has no push feature, so it takes `[push]` for a typo.
+    #[cfg(not(feature = "push"))]
+    #[test]
+    fn push_needs_the_push_build() {
+        let err = toml::from_str::<Config>("[push]\ngateway = \"https://push.example.org\"\n").unwrap_err();
+        assert!(err.to_string().contains("unknown field `push`"), "{err}");
     }
 
     /// The default build has no ICP store, so it takes `[store.icp]` for a typo.
