@@ -12,6 +12,8 @@
 
 mod classic;
 mod mux;
+#[cfg(feature = "push")]
+mod push;
 
 use std::net::IpAddr;
 use std::sync::Arc;

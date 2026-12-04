@@ -104,10 +104,14 @@ impl Session {
         let wants_txcancel = cancel && offered("txcancel/1");
         let separated = cancel && offered(CANCEL_SEPARATED_EXT);
         let attach_host = offered(ATTACH_HOST_EXT);
+        #[cfg(feature = "push")]
+        let push = offered("push/1") && self.relay.push().is_some();
+        #[cfg(not(feature = "push"))]
+        let push = false;
         if wants_mux
             && self.relay.cfg.protocol.mux
             && self.key.is_none()
-            && self.upgrade_to_mux(ws, wants_txcancel, separated, attach_host).await
+            && self.upgrade_to_mux(ws, wants_txcancel, separated, attach_host, push).await
         {
             return;
         }

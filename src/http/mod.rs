@@ -281,6 +281,10 @@ async fn well_known(State(st): State<AppState>) -> Response {
     if cfg.protocol.mux && cfg.protocol.cancel {
         features.insert("txcancel/1".into(), json!({}));
     }
+    #[cfg(feature = "push")]
+    if let (true, Some(push)) = (cfg.protocol.mux, st.relay.push()) {
+        features.insert("push/1".into(), json!({"gateway": push.gateway_host}));
+    }
     if cfg.protocol.cancel {
         features.insert(
             crate::relay::CANCEL_SEPARATED_EXT.into(),

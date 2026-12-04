@@ -37,6 +37,12 @@ pub(super) struct Mux {
     challenge: String,
     /// The client negotiated txcancel/1.
     txcancel: bool,
+    /// The client negotiated push/1 and `[push]` is set.
+    #[cfg(feature = "push")]
+    pub(super) push: bool,
+    /// PushSet/PushClear budget window: (start, frames counted in it).
+    #[cfg(feature = "push")]
+    pub(super) push_window: (Instant, u32),
     /// (mailbox, txid) of Cancelled frames sent on this socket and not reset by a Detach.
     cancel_sent: HashSet<(String, String)>,
     pub(super) attached: HashSet<String>,
@@ -93,6 +99,7 @@ impl Session {
         txcancel: bool,
         separated: bool,
         attach_host: bool,
+        push: bool,
     ) -> bool {
         let (_, mult) = self.relay.limiter.prefix(self.ip);
         if !self.permit.upgrade_mux(mult) {
@@ -111,6 +118,9 @@ impl Session {
         if attach_host {
             ext.push(ATTACH_HOST_EXT);
         }
+        if push {
+            ext.push("push/1");
+        }
         let reply = json!({
             "type":"Ok","ext":ext,"challenge":challenge,
             "limits":{
@@ -124,6 +134,10 @@ impl Session {
         self.mux = Some(Mux {
             challenge,
             txcancel,
+            #[cfg(feature = "push")]
+            push,
+            #[cfg(feature = "push")]
+            push_window: (Instant::now(), 0),
             cancel_sent: HashSet::new(),
             attached: HashSet::new(),
             inflight: HashMap::new(),
@@ -167,6 +181,10 @@ impl Session {
             "detach" => self.detach(ws, msg, &r#ref).await,
             "ack" => self.ack(ws, msg, &r#ref).await,
             "waiting" => self.waiting(ws, &r#ref).await,
+            #[cfg(feature = "push")]
+            "pushset" | "pushclear" if self.mux.as_ref().is_some_and(|m| m.push) => {
+                self.push_frame(ws, ty, msg, &r#ref).await
+            }
             "hold" => self.hold(ws, msg, &r#ref).await,
             "postslate" => {
                 let txcancel = self.mux.as_ref().is_some_and(|m| m.txcancel);
