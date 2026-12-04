@@ -72,6 +72,9 @@ pub struct Relay {
     pub instance_id: String,
     /// `txid:cancelrequestid` of recent cancels, with when to forget each (unix ms).
     pub(crate) cancel_requests: Mutex<HashMap<String, i64>>,
+    /// The push notifier, set once at start when `[push]` is configured.
+    #[cfg(feature = "push")]
+    push: std::sync::OnceLock<Arc<crate::push::Push>>,
 }
 
 /// Handshake header that carries the forwarding relay's `instance_id`.
@@ -182,7 +185,21 @@ impl Relay {
             last_stats: Mutex::new(None),
             instance_id: crate::ids::rand_id(32),
             cancel_requests: Mutex::new(HashMap::new()),
+            #[cfg(feature = "push")]
+            push: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Turn push on (once, at start).
+    #[cfg(feature = "push")]
+    pub fn set_push(&self, push: Arc<crate::push::Push>) {
+        let _ = self.push.set(push);
+    }
+
+    /// The push notifier, when `[push]` is configured.
+    #[cfg(feature = "push")]
+    pub fn push(&self) -> Option<&Arc<crate::push::Push>> {
+        self.push.get()
     }
 
     /// Wake every listener of `key`: the socket that gets its pushes and the waiting pulls.

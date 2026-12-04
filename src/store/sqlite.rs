@@ -470,6 +470,15 @@ impl Store for SqliteStore {
         .await
     }
 
+    async fn has_unacked(&self, queue: &str, now: i64) -> Result<bool> {
+        let queue = queue.to_string();
+        self.read(move |c| {
+            c.prepare_cached("SELECT EXISTS(SELECT 1 FROM messages WHERE queue=?1 AND expires_at>?2)")?
+                .query_row(params![queue, now], |r| r.get(0))
+        })
+        .await
+    }
+
     async fn waiting(&self, queue: &str, now: i64) -> Result<i64> {
         let queue = queue.to_string();
         self.read(move |c| {

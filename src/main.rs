@@ -100,6 +100,12 @@ async fn serve(cfg: Config) -> Result<()> {
     let store = serving_store(&cfg).await?;
     store.check_writable().await.context("store is not writable")?;
     let relay = Relay::new(cfg.clone(), store);
+    #[cfg(feature = "push")]
+    if let Some(p) = &cfg.push {
+        let push = epicmail::push::Push::open(p, &cfg.store.path, &relay).context("opening the push subscriptions")?;
+        tracing::info!(gateway = %push.gateway_host, subscriptions = push.subs.count(), "push notifications on");
+        relay.set_push(push);
+    }
 
     // Frames are small and written one at a time. With Nagle's algorithm on, a frame that follows
     // an unacknowledged one waits for the peer's delayed ACK (up to 40 ms on Linux).
@@ -233,6 +239,10 @@ async fn housekeeping(relay: Arc<Relay>) {
         match relay.store.unanswered(now - i64::from(relay.cfg.store.unanswered_hours) * 3_600_000).await {
             Ok(n) => metrics::gauge!("epicbox_roundtrip_unanswered").set(n as f64),
             Err(e) => epicmail::sampled!(error, error = %e, "store unanswered count failed"),
+        }
+        #[cfg(feature = "push")]
+        if let Some(push) = relay.push() {
+            push.housekeeping().await;
         }
         let (mailboxes, mux, _) = relay.registry.counts();
         metrics::gauge!("epicbox_listening_mailboxes").set(mailboxes as f64);

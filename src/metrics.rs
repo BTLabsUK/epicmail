@@ -29,6 +29,14 @@ fn describe() {
     describe_gauge!("epicbox_tombstones", "Cancelled transactions remembered.");
     describe_gauge!("epicbox_db_bytes", "Size of the SQLite file.");
     describe_gauge!("epicbox_store_used_bytes", "Bytes of live data in the SQLite file; store.max_bytes caps posts.");
+    #[cfg(feature = "push")]
+    {
+        describe_gauge!("epicbox_push_subscriptions", "Mailboxes with a push subscription.");
+        describe_counter!(
+            "epicbox_push_notify_total",
+            "Notifies to the push gateway by result (sent, gone, rejected, failed, overload)."
+        );
+    }
     describe_gauge!("epicbox_mux_tokens", "Live mux/1 resume tokens.");
     describe_gauge!("epicbox_http_waiting_pulls", "/v1 long polls waiting for mail.");
     describe_gauge!("epicbox_store_ok", "1 when the last store check (/ready probe or expiry sweep) succeeded.");

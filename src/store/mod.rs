@@ -179,6 +179,11 @@ pub trait Store: Send + Sync + 'static {
     /// Whether `queue` has a message that may be offered now, ignoring `exclude` ids.
     async fn has_offerable(&self, queue: &str, now: i64, exclude: Vec<i64>) -> Result<bool>;
 
+    /// Whether `queue` holds any message that has not expired, leased or held ones included:
+    /// mail nobody has acknowledged with Made, Ack or a consuming claim. `has_offerable` and
+    /// `waiting` leave out the messages a socket holds on lease; the push notifier needs them.
+    async fn has_unacked(&self, queue: &str, now: i64) -> Result<bool>;
+
     /// Offerable messages count (Attached `waiting`).
     async fn waiting(&self, queue: &str, now: i64) -> Result<i64>;
 

@@ -516,6 +516,10 @@ impl Store for IcpStore {
         Ok(self.inner.mirror.lock().offerable(queue, now).any(|(id, _)| !exclude.contains(&(id as i64))))
     }
 
+    async fn has_unacked(&self, queue: &str, now: i64) -> Result<bool> {
+        Ok(self.inner.mirror.lock().in_queue(queue).any(|(_, e)| e.expires > now))
+    }
+
     async fn waiting(&self, queue: &str, now: i64) -> Result<i64> {
         Ok(self.inner.mirror.lock().offerable(queue, now).count() as i64)
     }
