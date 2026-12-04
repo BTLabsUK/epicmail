@@ -7,6 +7,8 @@
 #   tools/ship --src DIR            ship another checkout (default: the checkout this runs in)
 #   tools/ship --tests none         skip the local test run
 #   tools/ship --no-deploy          build and test only
+#   tools/ship --dry-run            read the live config's features and the host's tools, print the
+#                                   build command, stop (no sync, build, tests or deploy)
 #   tools/ship --deploy-file FILE   deploy a prebuilt binary (skips build and tests)
 #   tools/ship --rollback           swap the live binary with epicmail.prev, restart, verify
 #
@@ -17,6 +19,10 @@
 #
 # What ships is the working tree of --src, uncommitted changes included. The first line says
 # which commit and whether the tree is dirty. See docs/operating.md, "Shipping a change".
+#
+# Cargo features come from the live config on the host: a section a default build refuses
+# ([push], [store.icp]) turns its feature on. SHIP_FEATURES, when set, must name the same set.
+# The built binary must pass check-config against the live config before anything is deployed.
 set -uo pipefail
 
 SELF=$(readlink -f "$0")
@@ -26,7 +32,8 @@ PUBLIC_URL=${SHIP_URL:-}                        # public https URL of the relay 
 RDIR=${SHIP_REMOTE_DIR:-epicmail-fast}          # fast-path build dir on HOST, relative to $HOME
 RELDIR=${SHIP_RELEASE_DIR:-epicmail-build/src}  # slow-path build dir on HOST (its own target dir)
 STATE=${SHIP_STATE:-$HOME/.cache/epicmail-ship}
-TARGET=x86_64-unknown-linux-musl
+TARGET=${SHIP_TARGET:-x86_64-unknown-linux-musl}  # fast path: *-linux-musl (cargo zigbuild) or *-linux-gnu (cargo, static glibc)
+CONF=${SHIP_CONF:-/etc/epicmail/epicmail.toml}  # the live config on HOST
 GH_REPO=${SHIP_GH_REPO:-BTLabsUK/epicmail}
 REMOTE_PATH=${SHIP_REMOTE_PATH:-'$HOME/.cargo/bin:$PATH'}   # PATH on HOST: needs cargo, cargo-zigbuild and zig
 
@@ -63,7 +70,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRYRUN=1 ;;
     --wait) WAIT=1 ;;
     --notes) NOTES=$2; shift ;;
-    -h|--help) sed -n '2,19p' "$SELF" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$SELF" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1 (tools/ship --help)" ;;
   esac
   shift
@@ -76,6 +83,54 @@ SRC=$(cd "$SRC" && pwd) || die "no such directory: $SRC"
 LANDING=""; [ -f "$SRC/src/http/landing.rs" ] && LANDING=--landing
 DESC=$(git -C "$SRC" describe --always --dirty 2>/dev/null || echo "no git")
 CRATEVER=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$SRC/Cargo.toml" | head -1)
+
+DEPLOYSH="EPICMAIL_CONF='$CONF' ~/$RDIR/ship/ship-deploy.sh"
+
+# ------------------------------------------------------------------ features and build command
+# Config section -> the cargo feature without which the binary refuses that section.
+FEATURE_SECTIONS=("push:push" "store.icp:icp")
+FEATURES=""
+
+# Set FEATURES from the live config's section headers (only the headers leave the host).
+resolve_features() {
+  local heads need=() m s f want
+  heads=$(R "sudo grep -E '^[[:space:]]*\\[' '$CONF'") \
+    || die "cannot read the section headers of $CONF on $HOST (SHIP_CONF sets the path)"
+  heads=$(sed -E 's/^[[:space:]]*\[+[[:space:]]*([^]]*[^][:space:]])[[:space:]]*\]+.*$/\1/' <<<"$heads")
+  for m in "${FEATURE_SECTIONS[@]}"; do
+    s=${m%%:*}; f=${m#*:}
+    grep -qE "^${s//./\\.}(\\.|$)" <<<"$heads" && need+=("$f")
+  done
+  FEATURES=$( [ ${#need[@]} -gt 0 ] && printf '%s\n' "${need[@]}" | sort -u | paste -sd, - )
+  for f in ${FEATURES//,/ }; do
+    sed -n '/^\[features\]/,/^\[/p' "$SRC/Cargo.toml" | grep -qE "^$f[[:space:]]*=" \
+      || die "$CONF on $HOST needs cargo feature '$f', and $SRC/Cargo.toml has no such feature: this tree cannot run the live config"
+  done
+  if [ -n "${SHIP_FEATURES+x}" ]; then
+    want=$(tr ', ' '\n\n' <<<"$SHIP_FEATURES" | grep -v '^$' | sort -u | paste -sd, -)
+    [ "$want" = "$FEATURES" ] || die "SHIP_FEATURES='$SHIP_FEATURES' does not match the live config: $CONF on $HOST needs '${FEATURES:-none}'"
+  fi
+  say "features: ${FEATURES:-none (default build)}, from the sections of $CONF on $HOST"
+}
+
+# The fast-path build command, run on HOST in the source dir.
+build_cmd() {
+  local feat=""; [ -n "$FEATURES" ] && feat=" --features $FEATURES"
+  case $TARGET in
+    *-linux-musl) echo "cargo zigbuild --release --locked --target $TARGET$feat --bin epicmail" ;;
+    *-linux-gnu) echo "RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --locked --target $TARGET$feat --bin epicmail" ;;
+  esac
+}
+
+# The host has what the build needs.
+check_host_tools() {
+  case $TARGET in
+    *-linux-musl) R "export PATH=$REMOTE_PATH; cargo zigbuild --version >/dev/null 2>&1 && command -v zig >/dev/null" \
+      || die "cargo zigbuild or zig is missing on $HOST (PATH $REMOTE_PATH). Install them, set SHIP_REMOTE_PATH, or set SHIP_TARGET=x86_64-unknown-linux-gnu for a static glibc build with plain cargo" ;;
+    *-linux-gnu) R "export PATH=$REMOTE_PATH; cargo --version >/dev/null 2>&1" || die "cargo is missing on $HOST (PATH $REMOTE_PATH)" ;;
+    *) die "SHIP_TARGET=$TARGET: the fast path builds *-linux-musl or *-linux-gnu" ;;
+  esac
+}
 
 upload_helpers() {
   R "mkdir -p ~/$RDIR/ship" && RSYNC -q "$TOOLS/ship-deploy.sh" "$TOOLS/ship-probe.py" "$HOST:$RDIR/ship/" \
@@ -95,7 +150,7 @@ deploy() {
   local bin=$1 t0 rc
   t0=$(tnow)
   say "deploy: swap, restart, verify on $HOST"
-  R "~/$RDIR/ship/ship-deploy.sh deploy $bin $LANDING"; rc=$?
+  R "$DEPLOYSH deploy $bin $LANDING"; rc=$?
   step_done "deploy + host health check" "$t0"
   case $rc in
     0) ;;
@@ -111,7 +166,7 @@ deploy() {
     step_done "public URL check (FAILED)" "$t0"
     echo "!! the public URL fails its check; rolling back"
     local t1; t1=$(tnow)
-    R "~/$RDIR/ship/ship-deploy.sh rollback $LANDING"; rc=$?
+    R "$DEPLOYSH rollback $LANDING"; rc=$?
     step_done "automatic rollback" "$t1"
     [ $rc = 0 ] && echo "!! ROLLED BACK: the previous binary is live again." || echo "!! CRITICAL: rollback failed (exit $rc)"
     return 3
@@ -132,6 +187,11 @@ fast() {
     deploy "\$HOME/$RDIR/deploy-file.bin"; local rc=$?; summary; exit $rc
   fi
 
+  # Before anything is synced or built: the host has the tools, and the features match the live config.
+  t0=$(tnow); check_host_tools; resolve_features; step_done "host tools + features" "$t0"
+  say "build on $HOST: $(build_cmd)"
+  if [ $DRYRUN = 1 ]; then echo "DRY RUN: nothing synced, built, tested or deployed"; summary; exit 0; fi
+
   # Lane A: sync and build on the host (the critical path).
   (
     set -o pipefail
@@ -139,9 +199,11 @@ fast() {
     upload_helpers && R "mkdir -p ~/$RDIR/src" && sync_tree "$RDIR/src" || { echo "sync failed"; exit 1; }
     echo "sync $(secs "$s" "$(tnow)")" > "$run/a.times"
     s=$(tnow)
-    R "export PATH=$REMOTE_PATH; cd ~/$RDIR/src && cargo zigbuild --release --locked --target $TARGET --bin epicmail 2>&1 \
+    R "export PATH=$REMOTE_PATH; cd ~/$RDIR/src && $(build_cmd) 2>&1 \
        && f=target/$TARGET/release/epicmail && ls -l \$f | awk '{print \"binary:\", \$5, \"bytes\"}' \
-       && { ldd \$f 2>&1 | grep -Eq 'not a dynamic|statically linked' && echo 'static: yes' || { echo 'static: NO'; exit 1; }; }" \
+       && { ldd \$f 2>&1 | grep -Eq 'not a dynamic|statically linked' && echo 'static: yes' || { echo 'static: NO'; exit 1; }; } \
+       && { sudo \$f check-config --config '$CONF' >/dev/null 2>\$f.check && echo 'check-config: the live config is accepted' \
+            || { echo 'check-config: REFUSED the live config'; tail -8 \$f.check; exit 1; }; }" \
       > "$run/a.log" 2>&1
     rc=$?
     echo "build $(secs "$s" "$(tnow)")" >> "$run/a.times"
@@ -155,7 +217,7 @@ fast() {
     (
       s=$(tnow)
       heavy=${EPICMAIL_HEAVY:-}
-      cd "$SRC" && CARGO_TARGET_DIR="$STATE/target-test" $heavy cargo test --locked > "$run/b.log" 2>&1
+      cd "$SRC" && CARGO_TARGET_DIR="$STATE/target-test" $heavy cargo test --locked ${FEATURES:+--features "$FEATURES"} > "$run/b.log" 2>&1
       rc=$?
       echo "tests $(secs "$s" "$(tnow)")" > "$run/b.times"
       exit $rc
@@ -167,7 +229,7 @@ fast() {
   local rca=0 rcb=0
   wait $pa || rca=$?
   while read -r name v; do TIMES+=("$(printf '%-34s %6s s' "lane A: $name (on $HOST)" "$v")"); done < "$run/a.times"
-  sed 's/^/[build] /' <(grep -E 'Compiling epicmail|Finished|error|warning: unused|binary:|static:' "$run/a.log")
+  sed 's/^/[build] /' <(grep -E 'Compiling epicmail|Finished|error|warning: unused|binary:|static:|check-config|REFUSED|TOML|unknown field' "$run/a.log")
   if [ -n "$pb" ]; then
     wait $pb || rcb=$?
     while read -r name v; do TIMES+=("$(printf '%-34s %6s s' "lane B: $name (here, parallel)" "$v")"); done < "$run/b.times"
@@ -185,7 +247,7 @@ rollback() {
   say "manual rollback on $HOST"
   upload_helpers || die "cannot reach $HOST"
   local t0; t0=$(tnow)
-  R "~/$RDIR/ship/ship-deploy.sh rollback $LANDING"; local rc=$?
+  R "$DEPLOYSH rollback $LANDING"; local rc=$?
   step_done "rollback + host health check" "$t0"
   [ $rc = 0 ] && python3 -I "$TOOLS/ship-probe.py" "$PUBLIC_URL" $LANDING | sed 's/^/[public] /'
   summary; exit $rc

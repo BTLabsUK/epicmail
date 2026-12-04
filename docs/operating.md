@@ -416,18 +416,21 @@ backup from step 1 (messages posted since are lost), or `export` with the new bi
 - `SHIP_HOST`: the ssh alias of the relay host.
 - `SHIP_URL`: the relay's public URL, for example `https://relay.example.org`.
 
-Optional: `SHIP_REMOTE_DIR` (the fast-path build dir on the host, relative to `$HOME`; default `epicmail-fast`), `SHIP_REMOTE_PATH` (the `PATH` on the host; it needs `cargo`, `cargo-zigbuild` and `zig`), `SHIP_SIGN_KEY` (the release signing key), `EPICMAIL_HEAVY` (a wrapper command for heavy local builds, such as a job queue).
+Optional: `SHIP_REMOTE_DIR` (the fast-path build dir on the host, relative to `$HOME`; default `epicmail-fast`), `SHIP_REMOTE_PATH` (the `PATH` on the host; it needs `cargo`, and `cargo-zigbuild` and `zig` for a musl build), `SHIP_TARGET` (default `x86_64-unknown-linux-musl`, built with `cargo zigbuild`; `x86_64-unknown-linux-gnu` builds a static glibc binary with plain `cargo` and `+crt-static`, for a host without zig), `SHIP_CONF` (the live config on the host; default `/etc/epicmail/epicmail.toml`), `SHIP_FEATURES` (when set, the cargo features you expect; the ship stops if they differ from what the live config needs), `SHIP_SIGN_KEY` (the release signing key), `EPICMAIL_HEAVY` (a wrapper command for heavy local builds, such as a job queue).
 
 ```
 tools/ship                       # ship this checkout
 tools/ship --src DIR             # ship another checkout
 tools/ship --rollback            # swap back to epicmail.prev
+tools/ship --dry-run             # print the features and the build command, change nothing
 ```
+
+Cargo features follow the live config. Before it syncs anything, `tools/ship` reads the section headers of `SHIP_CONF` on the host: `[push]` turns on the `push` feature and `[store.icp]` the `icp` feature, the sections a default build refuses. It stops if the tree has no such feature or if `SHIP_FEATURES` names a different set. The same features go to the build and to the local tests.
 
 Steps, with timings printed at the end:
 
-1. Lane A: rsync the tree to the host, build x86_64 musl with `cargo zigbuild --release` into a persistent target dir under the remote dir, check that the binary is static.
-2. Lane B, in parallel: `cargo test --locked` on this machine.
+1. Lane A: rsync the tree to the host, build `SHIP_TARGET` with those features into a persistent target dir under the remote dir, check that the binary is static and that its `check-config` accepts the live config.
+2. Lane B, in parallel: `cargo test --locked` with the same features on this machine.
 3. Deploy: `tools/ship-deploy.sh` on the relay installs the binary as `/usr/local/bin/epicmail.new`, runs `--version` and `check-config` against the live config, keeps the old binary as `epicmail.prev` (a hard link), renames the new one over `epicmail` and restarts the unit.
 4. Verify: `tools/ship-probe.py` checks `/health`, `/ready`, `/status.json`, the landing page and a websocket Challenge and GetVersion, on the host and again through the public URL. The host check also needs no self-restarts, the running binary's hash (read from `/proc/PID/exe`) to equal the new one, and no journal errors or panics after the restart.
 
