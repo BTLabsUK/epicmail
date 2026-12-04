@@ -524,9 +524,18 @@ min_interval_s = 60     # at most one notify per mailbox in this time
 expire_days = 30        # delete subscriptions not refreshed for this long
 ```
 
-The settings are checked at start (`check-config` too): the gateway must be an `https://` URL, or `http://` to `localhost`, `127.0.0.0/8` or `::1`, with no credentials, query or fragment; `delay_min_s` must not exceed `delay_max_s`; every wait is at most 3600 s; `expire_days` is at least 1. The relay calls only this host, with POST `<gateway>/v1/notify` and the body `{"push_id":"..."}`, follows no redirects and ignores proxy variables. A 202 is success, a 410 deletes the subscription, any other answer or a failure is counted and dropped: the relay does not retry, and a slow gateway never delays a post (10 s per call, 16 calls at a time).
+The settings are checked at start (`check-config` too): the gateway must be an `https://` URL, or `http://` to `localhost`, `127.0.0.0/8` or `::1`, with no credentials, query or fragment; `delay_min_s` must not exceed `delay_max_s`; every wait is at most 3600 s; `expire_days` is at least 1. The relay calls only this host, with POST `<gateway>/v1/notify` and the body `{"push_id":"...","trace":"<8 hex>","stored_at":<unix ms>}`, follows no redirects and ignores proxy variables. A 202 is success, a 410 deletes the subscription, any other answer or a failure is counted and dropped: the relay does not retry, and a slow gateway never delays a post (10 s per call, 16 calls at a time).
 
 Subscriptions are in their own SQLite file (`db`), not the store file or the canister, so they work with the SQLite and the ICP store alike. Expired ones are deleted by the housekeeping loop (every 15 s). A backup of the store does not need this file; losing it means wallets must send `PushSet` again.
 
-Metrics: `epicbox_push_notify_total{result}` (`sent`, `gone`, `rejected`, `failed`, `overload`) and `epicbox_push_subscriptions`. Logs name the gateway host at start and carry no `push_id` and no full mailbox key. A rising `failed` or `rejected` means the gateway is down or refusing; `overload` means more than 20 000 checks are waiting and new ones are dropped.
+Metrics: `epicbox_push_notify_total{result}` (`sent`, `gone`, `rejected`, `failed`, `overload`) and `epicbox_push_subscriptions`. Logs name the gateway host at start and carry no `push_id`, no full mailbox key and no gateway URL path (see below). A rising `failed` or `rejected` means the gateway is down or refusing; `overload` means more than 20 000 checks are waiting and new ones are dropped.
+
+Log lines (`info` unless noted; `mailbox` is the short form, first and last 6 characters; `peer_net` is the /24 or /48 of the client):
+
+- `push set` (`socket`, `peer_net`, `mailbox`) and `push cleared` (`socket`, `mailbox`): one per mailbox a PushSet or PushClear changed.
+- `push set refused` (`warn`; `socket`, `peer_net`, `mailbox` when the frame named one, `code`): the frame was answered with an error, for example `push_gateway`, `bad_frame`, `rate_limited`.
+- `push notify`: one line per decision, with `trace` (once a notify call was drawn), `mailbox`, `outcome`, `status` (HTTP status, when the gateway answered), `waited_ms` (mail stored until the decision) and `gateway_ms` (the call's time). `outcome` is `sent` (202), `gone` (410, the subscription is deleted), `rejected` (any other status), `failed` (no answer; the line carries `error`), `collected` (the mail was taken before the delay ran out, nothing sent), `deferred` (held back by `min_interval_s`, looked at again after the interval) or `overload` (20 000 checks waiting). `collected`, `deferred` and `overload` have no `trace`.
+- `push subscription removed` (`mailbox`, `reason` = `gone` for a 410, `expired` for `expire_days`).
+
+`trace` is 8 random lower-case hex characters, drawn per notify call. The relay sends it to the gateway with `stored_at`; the gateway logs it and puts it in the payload; the app logs it on receipt. To follow one push, search the three logs for the same `trace`. It links to nothing else. No line carries a `push_id`, an address, a token or the gateway URL path.
 

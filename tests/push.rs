@@ -40,16 +40,20 @@ struct Gateway {
     addr: SocketAddr,
     /// (push_id, when) of every notify received.
     calls: Arc<Mutex<Vec<(String, Instant)>>>,
+    /// The JSON body of every notify received.
+    bodies: Arc<Mutex<Vec<Value>>>,
     status: Arc<AtomicU16>,
 }
 
 struct GwState {
     calls: Arc<Mutex<Vec<(String, Instant)>>>,
+    bodies: Arc<Mutex<Vec<Value>>>,
     status: Arc<AtomicU16>,
     hang: bool,
 }
 
 async fn notify(State(st): State<Arc<GwState>>, Json(v): Json<Value>) -> StatusCode {
+    st.bodies.lock().push(v.clone());
     st.calls.lock().push((v["push_id"].as_str().unwrap_or_default().to_string(), Instant::now()));
     if st.hang {
         tokio::time::sleep(Duration::from_secs(120)).await;
@@ -59,13 +63,14 @@ async fn notify(State(st): State<Arc<GwState>>, Json(v): Json<Value>) -> StatusC
 
 async fn gateway(status: u16, hang: bool) -> Gateway {
     let calls = Arc::new(Mutex::new(Vec::new()));
+    let bodies = Arc::new(Mutex::new(Vec::new()));
     let status = Arc::new(AtomicU16::new(status));
-    let st = Arc::new(GwState { calls: calls.clone(), status: status.clone(), hang });
+    let st = Arc::new(GwState { calls: calls.clone(), bodies: bodies.clone(), status: status.clone(), hang });
     let app = Router::new().route("/v1/notify", post_route(notify)).with_state(st);
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    Gateway { addr, calls, status }
+    Gateway { addr, calls, bodies, status }
 }
 
 impl Gateway {
@@ -97,6 +102,8 @@ struct Node {
 
 async fn start(dir: &Path, gw: Option<String>, tweak: impl FnOnce(&mut PushCfg)) -> Node {
     let _ = rustls::crypto::ring::default_provider().install_default();
+    // Log lines show with RUST_LOG=info and --nocapture.
+    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).try_init();
     let mut cfg = Config::default();
     cfg.server.domain = DOMAIN.into();
     cfg.store.path = dir.join("relay.db");
@@ -343,6 +350,50 @@ async fn notifies_when_nobody_holds_the_mailbox() {
     let (id, at) = gw.calls.lock()[0].clone();
     assert_eq!(id, push_id('P'));
     assert!(at.duration_since(t0) >= Duration::from_millis(900), "notified after {:?}", at.duration_since(t0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_notify_body_carries_a_trace_and_the_time_the_mail_was_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let gw = gateway(202, false).await;
+    let n = start(dir.path(), Some(gw.url()), |_| {}).await;
+    let (alice, bob) = (Key::new(), Key::new());
+    let (mut m, _) = mux(&n, json!(["mux/1", "push/1"]), &[&bob]).await;
+    push_set(&mut m, &n, &push_id('P'), &[&bob]).await;
+    drop(m);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let before = now_ms();
+    post(&n, &alice, &bob, 1).await;
+    let after = now_ms();
+    assert!(gw.wait_for(1, 5).await, "no notify arrived");
+    let b = gw.bodies.lock()[0].clone();
+    assert_eq!(b["push_id"], push_id('P'));
+    let trace = b["trace"].as_str().expect("trace is a string");
+    assert_eq!(trace.len(), 8, "{trace}");
+    assert!(trace.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)), "{trace}");
+    let stored = b["stored_at"].as_i64().expect("stored_at is a number");
+    assert!((before..=after).contains(&stored), "stored_at {stored} outside {before}..={after}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_duplicate_post_does_not_notify() {
+    let dir = tempfile::tempdir().unwrap();
+    let gw = gateway(202, false).await;
+    let n = start(dir.path(), Some(gw.url()), |_| {}).await;
+    let (alice, bob) = (Key::new(), Key::new());
+    let (mut m, _) = mux(&n, json!(["mux/1", "push/1"]), &[&bob]).await;
+    push_set(&mut m, &n, &push_id('P'), &[&bob]).await;
+    drop(m);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    post(&n, &alice, &bob, 1).await;
+    assert!(gw.wait_for(1, 5).await, "no notify arrived");
+    // The same slate again: stored once already, so nothing new to notify about. The interval
+    // (3 s) and the delay (1 s) are over well before the wait ends.
+    post(&n, &alice, &bob, 1).await;
+    tokio::time::sleep(Duration::from_millis(5000)).await;
+    assert_eq!(gw.count(), 1, "a duplicate post started a notify");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

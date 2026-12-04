@@ -10,7 +10,9 @@ release reads the data of every earlier one.
   A mux/1 client negotiates the extension `push/1` and registers an opaque `push_id` with
   `PushSet` and `PushClear` ([mux-1.md](docs/mux-1.md#10-extension-push1-wake-a-phone-through-a-push-gateway)).
   The notice goes out after a short random delay, only if the mail is still unacknowledged, and
-  carries the `push_id` alone. Subscriptions are in their own SQLite file. New metrics:
+  carries the `push_id`, a random `trace` and the time the mail was stored. Each decision is one
+  `push notify` log line with the same `trace`, so a push can be followed from the relay to the
+  phone ([operating.md](docs/operating.md#12-push-notifications)). Subscriptions are in their own SQLite file. New metrics:
   `epicbox_push_notify_total` and `epicbox_push_subscriptions`. The default build is unchanged
   and refuses a `[push]` section; nothing in the data or on the wire changes without it.
 - The protocol rules that need no clock, store or network moved into a workspace crate,

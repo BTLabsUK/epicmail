@@ -121,21 +121,25 @@ impl Subs {
         .map(|n| n > 0)
     }
 
-    /// Delete rows not refreshed since `before` (unix ms). Returns how many went.
-    pub async fn prune(&self, before: i64) -> Result<usize> {
-        self.run(move |inner| {
+    /// Delete rows not refreshed since `before` (unix ms). Returns the mailboxes that went.
+    pub async fn prune(&self, before: i64) -> Result<Vec<String>> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || -> rusqlite::Result<Vec<String>> {
+            let inner = &mut *inner.lock();
             let doomed: Vec<String> = {
                 let mut st = inner.conn.prepare_cached("SELECT mailbox FROM subs WHERE updated_at<?1")?;
                 let rows = st.query_map(params![before], |r| r.get::<_, String>(0))?;
                 rows.collect::<std::result::Result<_, _>>()?
             };
-            let n = inner.conn.prepare_cached("DELETE FROM subs WHERE updated_at<?1")?.execute(params![before])?;
+            inner.conn.prepare_cached("DELETE FROM subs WHERE updated_at<?1")?.execute(params![before])?;
             for m in &doomed {
                 inner.map.remove(m);
             }
-            Ok(n)
+            Ok(doomed)
         })
         .await
+        .map_err(|e| anyhow!("push store task: {e}"))?
+        .map_err(|e| anyhow!("push store: {e}"))
     }
 
     /// Run `f` on a blocking thread with the connection and map locked.
@@ -204,10 +208,10 @@ mod tests {
         s.set(vec!["old".into(), "kept".into()], "x".into(), 100).await.unwrap();
         // A repeat of the same PushSet refreshes the row's time.
         s.set(vec!["kept".into()], "x".into(), 900).await.unwrap();
-        assert_eq!(s.prune(500).await.unwrap(), 1);
+        assert_eq!(s.prune(500).await.unwrap(), vec!["old".to_string()]);
         assert_eq!(s.get("old"), None);
         assert_eq!(s.get("kept").as_deref(), Some("x"));
-        assert_eq!(s.prune(500).await.unwrap(), 0);
+        assert!(s.prune(500).await.unwrap().is_empty());
         drop(s);
         let s = Subs::open(&p).unwrap();
         assert_eq!(s.count(), 1);

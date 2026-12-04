@@ -65,6 +65,10 @@ enum Outcome {
     Rejected,
     Failed,
     Overload,
+    /// Log only: the mail was taken before the delay ran out, nothing was sent.
+    Collected,
+    /// Log only: held back by `min_interval_s`, looked at again later.
+    Deferred,
 }
 
 impl Outcome {
@@ -75,12 +79,32 @@ impl Outcome {
             Outcome::Rejected => "rejected",
             Outcome::Failed => "failed",
             Outcome::Overload => "overload",
+            Outcome::Collected => "collected",
+            Outcome::Deferred => "deferred",
         }
     }
 }
 
 fn count(r: Outcome) {
     metrics::counter!("epicbox_push_notify_total", "result" => r.label()).increment(1);
+}
+
+/// One `push notify` line per decision. `trace` is set once a notify call was drawn.
+fn log_notify(
+    trace: Option<&str>,
+    mailbox: &str,
+    outcome: Outcome,
+    status: Option<u16>,
+    stored_ms: i64,
+    gateway_ms: Option<u64>,
+) {
+    let waited_ms = (now_ms() - stored_ms).max(0);
+    tracing::info!(trace, mailbox = %short(mailbox), outcome = outcome.label(), status, waited_ms, gateway_ms, "push notify");
+}
+
+/// 8 random lower-case hex characters; the gateway and the app log the same value.
+fn new_trace() -> String {
+    format!("{:08x}", rand::rng().random::<u32>())
 }
 
 impl Push {
@@ -105,10 +129,12 @@ impl Push {
         if self.subs.get(mailbox).is_none() {
             return;
         }
+        let stored_at = now_ms();
         {
             let mut st = self.state.lock();
             if !st.contains_key(mailbox) && st.len() >= MAX_PENDING {
                 count(Outcome::Overload);
+                log_notify(None, mailbox, Outcome::Overload, None, stored_at, None);
                 return;
             }
             let m = st.entry(mailbox.to_string()).or_default();
@@ -121,7 +147,7 @@ impl Push {
         let this = self.clone();
         let mailbox = mailbox.to_string();
         tokio::spawn(async move {
-            this.check(&mailbox).await;
+            this.check(&mailbox, stored_at).await;
             if let Some(m) = this.state.lock().get_mut(&mailbox) {
                 m.pending = false;
             }
@@ -129,7 +155,7 @@ impl Push {
     }
 
     /// The waiting part: sleep, look at the mailbox, notify when it still has mail.
-    async fn check(&self, mailbox: &str) {
+    async fn check(&self, mailbox: &str, stored_at: i64) {
         let started = Instant::now();
         let delay = if self.cfg.delay_max_s > self.cfg.delay_min_s {
             rand::rng().random_range(self.cfg.delay_min_s..=self.cfg.delay_max_s)
@@ -140,7 +166,7 @@ impl Push {
         let Some(relay) = self.relay.upgrade() else { return };
         match relay.store.has_unacked(mailbox, now_ms()).await {
             Ok(true) => {}
-            Ok(false) => return,
+            Ok(false) => return log_notify(None, mailbox, Outcome::Collected, None, stored_at, None),
             Err(e) => {
                 crate::sampled!(warn, mailbox = %short(mailbox), error = %e, "push: unacknowledged mail check failed");
                 return;
@@ -154,7 +180,7 @@ impl Push {
                 tokio::time::sleep(rest).await;
                 match relay.store.has_unacked(mailbox, now_ms()).await {
                     Ok(true) => {}
-                    Ok(false) => return,
+                    Ok(false) => return log_notify(None, mailbox, Outcome::Collected, None, stored_at, None),
                     Err(e) => {
                         crate::sampled!(warn, mailbox = %short(mailbox), error = %e, "push: unacknowledged mail check failed");
                         return;
@@ -167,11 +193,12 @@ impl Push {
         let interval = Duration::from_secs(self.cfg.min_interval_s);
         let last = self.state.lock().get(mailbox).and_then(|m| m.last_sent);
         if let Some(wait) = last.and_then(|t| interval.checked_sub(t.elapsed())) {
+            log_notify(None, mailbox, Outcome::Deferred, None, stored_at, None);
             tokio::time::sleep(wait).await;
             // The mail may have been collected during the wait.
             let Some(relay) = self.relay.upgrade() else { return };
             if !matches!(relay.store.has_unacked(mailbox, now_ms()).await, Ok(true)) {
-                return;
+                return log_notify(None, mailbox, Outcome::Collected, None, stored_at, None);
             }
         }
         // The subscription may have been cleared or replaced while we waited.
@@ -179,31 +206,46 @@ impl Push {
         if let Some(m) = self.state.lock().get_mut(mailbox) {
             m.last_sent = Some(Instant::now());
         }
-        let result = self.post(mailbox, &push_id).await;
+        let trace = new_trace();
+        let (result, status, gateway_ms, error) = self.post(mailbox, &push_id, &trace, stored_at).await;
         count(result);
+        match error {
+            Some(e) => tracing::info!(
+                trace = %trace, mailbox = %short(mailbox), outcome = result.label(),
+                waited_ms = (now_ms() - stored_at).max(0), gateway_ms, error = %e, "push notify"
+            ),
+            None => log_notify(Some(&trace), mailbox, result, status, stored_at, Some(gateway_ms)),
+        }
     }
 
-    /// One call to the gateway, and what its answer means for the subscription.
-    async fn post(&self, mailbox: &str, push_id: &str) -> Outcome {
-        let Ok(_slot) = self.slots.acquire().await else { return Outcome::Failed };
-        match self.client.notify(push_id).await {
-            Ok(202) => Outcome::Sent,
+    /// One call to the gateway, and what its answer means for the subscription. Returns the
+    /// outcome, the HTTP status, the call's time in ms (a wait for a free slot is not part of
+    /// it) and the error text of a failed call.
+    async fn post(
+        &self,
+        mailbox: &str,
+        push_id: &str,
+        trace: &str,
+        stored_at: i64,
+    ) -> (Outcome, Option<u16>, u64, Option<String>) {
+        let Ok(_slot) = self.slots.acquire().await else {
+            return (Outcome::Failed, None, 0, Some("push slots closed".into()));
+        };
+        let t = Instant::now();
+        let res = self.client.notify(push_id, trace, stored_at).await;
+        let ms = t.elapsed().as_millis() as u64;
+        match res {
+            Ok(202) => (Outcome::Sent, Some(202), ms, None),
             Ok(410) => {
                 match self.subs.remove_if(mailbox.to_string(), push_id.to_string()).await {
-                    Ok(_) => {}
+                    Ok(true) => tracing::info!(mailbox = %short(mailbox), reason = "gone", "push subscription removed"),
+                    Ok(false) => {}
                     Err(e) => crate::sampled!(warn, error = %e, "push: deleting a subscription failed"),
                 }
-                crate::sampled!(info, mailbox = %short(mailbox), "push: gateway does not know the id; subscription deleted");
-                Outcome::Gone
+                (Outcome::Gone, Some(410), ms, None)
             }
-            Ok(status) => {
-                crate::sampled!(warn, status, "push: gateway refused a notify");
-                Outcome::Rejected
-            }
-            Err(e) => {
-                crate::sampled!(warn, error = %format!("{e:#}"), "push: gateway call failed");
-                Outcome::Failed
-            }
+            Ok(status) => (Outcome::Rejected, Some(status), ms, None),
+            Err(e) => (Outcome::Failed, None, ms, Some(format!("{e:#}"))),
         }
     }
 
@@ -212,8 +254,13 @@ impl Push {
     pub async fn housekeeping(&self) {
         let before = now_ms() - i64::from(self.cfg.expire_days) * 86_400_000;
         match self.subs.prune(before).await {
-            Ok(0) => {}
-            Ok(n) => tracing::info!(subscriptions = n, "push: expired subscriptions deleted"),
+            Ok(gone) if gone.is_empty() => {}
+            Ok(gone) => {
+                for m in gone.iter().take(50) {
+                    tracing::info!(mailbox = %short(m), reason = "expired", "push subscription removed");
+                }
+                tracing::info!(subscriptions = gone.len(), "push: expired subscriptions deleted");
+            }
             Err(e) => crate::sampled!(error, error = %e, "push: expiry failed"),
         }
         let interval = Duration::from_secs(self.cfg.min_interval_s);

@@ -393,7 +393,7 @@ For mail it has just stored for a mailbox with a subscription, the relay waits a
 
 - if the mailbox no longer has unacknowledged mail, nothing is sent;
 - if a socket holds the mailbox, the relay waits until `push.holder_check_s` (default 30 s) after the mail arrived and looks again; a holder that has acknowledged the mail ends it;
-- otherwise it posts `{"push_id":"..."}` to `<gateway>/v1/notify`. A 202 is success.
+- otherwise it posts `{"push_id":"...","trace":"<8 hex>","stored_at":<unix ms>}` to `<gateway>/v1/notify`. `trace` is drawn per call and `stored_at` is when the mail was stored; the gateway passes both to the phone so one push can be followed in the relay log, the gateway log and the app. Both are optional for the gateway. A 202 is success.
 
 Mail that arrives while a check is waiting adds no check of its own, and a mailbox is notified at most once per `push.min_interval_s` (default 60 s): a notify that falls inside the interval waits for it and then looks again. The relay does not retry a failed call; the next mail tries again. Slow or failing gateways never delay a post: the call runs after the post has been answered, with a 10 s timeout, and at most 16 calls at a time.
 
