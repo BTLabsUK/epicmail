@@ -99,7 +99,7 @@ fn log_notify(
     gateway_ms: Option<u64>,
 ) {
     let waited_ms = (now_ms() - stored_ms).max(0);
-    tracing::info!(trace, mailbox = %short(mailbox), outcome = outcome.label(), status, waited_ms, gateway_ms, "push notify");
+    tracing::info!(trace = trace.map(tracing::field::display), mailbox = %short(mailbox), outcome = outcome.label(), status, waited_ms, gateway_ms, "push notify");
 }
 
 /// 8 random lower-case hex characters; the gateway and the app log the same value.
