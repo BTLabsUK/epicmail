@@ -32,7 +32,7 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# OpenSSL stays out: TLS is rustls with ring, so one TLS stack and no system library.
+# OpenSSL stays out: TLS is rustls with aws-lc-rs, so one TLS stack and no system library.
 deny = [
   { crate = "openssl" },
   { crate = "openssl-sys" },

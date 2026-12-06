@@ -52,7 +52,7 @@ async fn start_on(
     listener: tokio::net::TcpListener,
     tweak: impl FnOnce(&mut Config),
 ) -> Node {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut cfg = Config::default();
     cfg.server.domain = domain.into();
     cfg.store.path = dir.join(format!("{domain}.db"));

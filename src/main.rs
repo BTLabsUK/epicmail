@@ -94,7 +94,7 @@ fn sqlite_only(cfg: &Config, what: &str) -> Result<()> {
 }
 
 async fn serve(cfg: Config) -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let handle = relay_metrics::install()?;
     let cfg = Arc::new(cfg);
     let store = serving_store(&cfg).await?;

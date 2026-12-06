@@ -1444,7 +1444,7 @@ fn show(d: &Done, listed: bool) {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let args = Args::parse();
     let t = match (&args.host, &args.url, &args.domain) {
         (Some(h), None, None) => Target::host(h)?,

@@ -5,6 +5,7 @@ release reads the data of every earlier one.
 
 ## Unreleased
 
+- TLS uses rustls with the aws-lc-rs provider and prefers the post-quantum hybrid group X25519MLKEM768, for relay-to-relay forwarding and the push client. A peer that offers only X25519 still connects.
 - Push notifications, an optional build (`--features push`): with `[push]` set, the relay tells a
   push gateway when mail waits for a mailbox whose wallet asked for it, so a phone can be woken.
   A mux/1 client negotiates the extension `push/1` and registers an opaque `push_id` with

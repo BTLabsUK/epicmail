@@ -81,7 +81,7 @@ async fn recv_type(ws: &mut Ws, ty: &str) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_level_of_either_output_holds_anything_private() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let dir = tempfile::tempdir().unwrap();
     // Two outputs as a relay runs them: the console at info, the file at trace in JSON.
     let console = Buf::default();

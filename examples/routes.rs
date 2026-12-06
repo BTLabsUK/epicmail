@@ -347,7 +347,7 @@ async fn exchange(ra: &Relay, rb: &Relay, floonet: bool, wait: Duration) -> Valu
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let args = Args::parse();
     let home = Relay::parse(&args.home)?;
     let peers: Vec<Relay> = args.peer.iter().map(|p| Relay::parse(p)).collect::<anyhow::Result<_>>()?;

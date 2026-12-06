@@ -1,6 +1,6 @@
 //! The call to the gateway: `POST <gateway>/v1/notify` with `{"push_id","trace","stored_at"}`. One short
 //! connection per call (notifies are rare), no redirects, every step under a timeout. hyper
-//! speaks HTTP/1.1 over tokio-rustls (webpki roots, ring); `http://` is for a loopback gateway.
+//! speaks HTTP/1.1 over tokio-rustls (webpki roots, aws-lc-rs); `http://` is for a loopback gateway.
 
 use std::sync::Arc;
 use std::time::Duration;

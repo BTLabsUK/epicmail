@@ -953,7 +953,7 @@ async fn longpolls(http: Arc<Http>, n: usize) -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let args = Args::parse();
     let base = url::Url::parse(&args.url)?;
     let ws_url = format!(
