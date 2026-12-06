@@ -3,26 +3,39 @@
 Net changes per release. Configuration keys are in `packaging/epicmail.example.toml`; every
 release reads the data of every earlier one.
 
-## Unreleased
+## 0.1.14
 
-- TLS uses rustls with the aws-lc-rs provider and prefers the post-quantum hybrid group X25519MLKEM768, for relay-to-relay forwarding and the push client. A peer that offers only X25519 still connects.
-- Push notifications, an optional build (`--features push`): with `[push]` set, the relay tells a
-  push gateway when mail waits for a mailbox whose wallet asked for it, so a phone can be woken.
-  A mux/1 client negotiates the extension `push/1` and registers an opaque `push_id` with
-  `PushSet` and `PushClear` ([mux-1.md](docs/mux-1.md#10-extension-push1-wake-a-phone-through-a-push-gateway)).
-  The notice goes out after a short random delay, only if the mail is still unacknowledged, and
-  carries the `push_id`, a random `trace` and the time the mail was stored. Each decision is one
-  `push notify` log line with the same `trace`, so a push can be followed from the relay to the
-  phone ([operating.md](docs/operating.md#12-push-notifications)). Subscriptions are in their own SQLite file. New metrics:
-  `epicbox_push_notify_total` and `epicbox_push_subscriptions`. The default build is unchanged
-  and refuses a `[push]` section; nothing in the data or on the wire changes without it.
+What changes when you update a default build:
+- Relay-to-relay forwarding (the TLS the relay itself makes, to peers' `wss://` addresses) prefers the
+  post-quantum hybrid key exchange X25519MLKEM768. A peer that offers only X25519 still connects,
+  so relays do not need to update at the same time. TLS from wallets and onion clients ends at
+  your reverse proxy, which this does not change. The relay's TLS now runs on rustls with the
+  aws-lc-rs provider (it was ring).
+- No change to the configuration, the data, the wallets or the wire protocol. A 0.1.13 config
+  passes `check-config` as it is, and rollback is the previous binary.
+
+Optional builds, off in the default binary and in the release files (build from source with the
+named feature; a default build refuses their config sections):
+- `--features icp`: the ICP canister as the store (`[store.icp]`), see [operating.md](docs/operating.md).
+  The conformance suite (`examples/conformance.rs`, `tools/conformance.sh`) checks that a mailbox
+  behaves like Epicmail.
+- `--features push`: push notifications. With `[push]` set, the relay tells a push gateway when mail
+  waits for a mailbox whose wallet asked for it, so a phone can be woken. A mux/1 client negotiates
+  the extension `push/1` and registers an opaque `push_id` with `PushSet` and `PushClear`
+  ([mux-1.md](docs/mux-1.md#10-extension-push1-wake-a-phone-through-a-push-gateway)). The notice goes
+  out after a short random delay, only if the mail is still unacknowledged, and carries the
+  `push_id`, a random `trace` and the time the mail was stored. Each decision is one `push notify`
+  log line ([operating.md](docs/operating.md#12-push-notifications)). Subscriptions are in their own
+  SQLite file. New metrics: `epicbox_push_notify_total` and `epicbox_push_subscriptions`.
+
+Source only:
 - The protocol rules that need no clock, store or network moved into a workspace crate,
   `crates/epicmail-core` 0.1.0: addresses and domain names, signature checks, txid and msgid
   formats, the texts clients sign, the refusal texts, the pure steps of PostSlate, the
-  transaction and queue-cap rules, the default limits and the offer order. The relay calls it;
-  nothing on the wire, in the configuration or in the data changed, and no ICP upgrade is needed.
-  The crate also builds for `wasm32-unknown-unknown` (`--no-default-features --features k256`).
-  `epicmail::sig`, `epicmail::address` and `epicmail::ids` keep their paths.
+  transaction and queue-cap rules, the default limits and the offer order. Nothing on the wire,
+  in the configuration or in the data changed. The crate also builds for `wasm32-unknown-unknown`
+  (`--no-default-features --features k256`). `epicmail::sig`, `epicmail::address` and
+  `epicmail::ids` keep their paths.
 
 ## 0.1.13
 
