@@ -241,7 +241,7 @@ logs; check those separately.
 |---|---|
 | `error` | The relay cannot do its job: store reads or writes failing, a listener stopped, the store writer thread dying, a panic. Act on every one. |
 | `warn` | Something bad outside the relay, or a capacity reached: a peer relay unreachable or refusing forwards, the store full (`store.max_bytes`), a network prefix sending more bad signatures or invalid posts in a summary interval than `log.warn_bad_requests`, the log file falling behind. |
-| `info` | The startup line (identity, version, switches), drain and stop. The traffic summary (below). Expiry sweeps that removed messages, forwards or cancel records. Forwards delivered to another relay, sampled per peer. A slate refused because its sender's host is denied (below), sampled, with the host name only. Nothing per client. |
+| `info` | The startup line (identity, version, switches), drain and stop. The traffic summary (below). Expiry sweeps that removed messages, forwards or cancel records. Forwards delivered to another relay, sampled per peer. A slate refused because its sender's host is denied (below), sampled, with the host name only. Nothing per client, except the one-time wrong-host attach line, which carries the IP only when `log.client_identifiers = true`. |
 | `debug` | The life of each message: every post (shortened sender and recipient, size, message id, and stored, forwarded with the peer, or refused with the reason), every delivery and ack with its message id and shortened mailbox, every cancel, every forward attempt with the peer and the result. Each connection opened and closed, with the transport, duration and frame counts. |
 | `trace` | All of `debug`, and every frame received (type and size), every Subscribe, Attach and Resume with its result or the reason it was refused, Made refused, Hold, Detach, cancels pushed to wallets, `/v1/pull` proofs, and every request a limit refused. |
 
@@ -302,7 +302,7 @@ connection, so a prefix with many such wallets can show up here too.
   network prefix or a shortened key; they read `-`. Lines still hold message ids, sizes, results,
   timing and peer relays (`domain:port`). A message id with its timing is activity, so keep the
   logs private.
-- **With `log.client_identifiers = true`** lines at `debug` and `trace` hold client IP addresses, shortened mailbox keys
+- **With `log.client_identifiers = true`** some `info` and `warn` lines (a refused attach, push notify lines) and most lines at `debug` and `trace` hold client IP addresses, shortened mailbox keys
   (`esYjKK…JDJd9y`: the first and last six characters, enough to follow one mailbox and to match
   a user's report, not enough to address mail), the domains in addresses, message ids, sizes and
   timing. That is personal data: a log at these levels shows who talked to whom and when. Keep
@@ -386,8 +386,8 @@ zcat -f /var/log/epicmail/epicmail*.log* | jq -c 'select(.id == "zyFkKokdcpfGjpz
 
   then `systemctl restart systemd-journald`. The unit file also sets a per-service rate limit
   (`LogRateLimitIntervalSec`, `LogRateLimitBurst`) as a backstop to the relay's own sampling. With
-  `log.client_identifiers = true` and `log.level` at `debug` or `trace` the journal holds client
-  IPs too; set its retention accordingly.
+  `log.client_identifiers = true` the journal holds client IPs too (a few at `info`, many
+  at `debug` and `trace`); before 0.1.15 the default level already did; set its retention accordingly.
 - **Docker.** The default `json-file` driver does not rotate. Use the `local` driver, which
   does, or set limits:
   `docker run --log-driver local --log-opt max-size=20m --log-opt max-file=5 ...`.
@@ -544,7 +544,7 @@ Subscriptions are in their own SQLite file (`db`), not the store file or the can
 
 Metrics: `epicbox_push_notify_total{result}` (`sent`, `gone`, `rejected`, `failed`, `overload`) and `epicbox_push_subscriptions`. Logs name the gateway host at start and carry no `push_id`, no full mailbox key and no gateway URL path (see below). A rising `failed` or `rejected` means the gateway is down or refusing; `overload` means more than 20 000 checks are waiting and new ones are dropped.
 
-Log lines (`info` unless noted; `mailbox` is the short form, first and last 6 characters; `peer_net` is the /24 or /48 of the client):
+Log lines (`info` unless noted; `mailbox` is the short form, first and last 6 characters, and `peer_net` the /24 or /48 of the client: both read `-` unless `log.client_identifiers = true`):
 
 - `push set` (`socket`, `peer_net`, `mailbox`) and `push cleared` (`socket`, `mailbox`): one per mailbox a PushSet or PushClear changed.
 - `push set refused` (`warn`; `socket`, `peer_net`, `mailbox` when the frame named one, `code`): the frame was answered with an error, for example `push_gateway`, `bad_frame`, `rate_limited`.

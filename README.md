@@ -380,7 +380,7 @@ and limit names only.
 
 An operator who needs IPs, to deal with abuse for example, can set `[log] client_identifiers =
 true`. Client IPs, network prefixes and shortened addresses are then written to the logs at
-`info` (for warnings), `debug` and `trace`: personal data, to be kept short and private. Lower
+a few `info` and `warn` lines and, at `debug` and `trace`, many more: personal data, to be kept short and private. Lower
 `log.file.keep` or journald's `MaxRetentionSec` to keep them for less time
 ([docs/operating.md](docs/operating.md#8-logging)). The default does not cover anything outside
 Epicmail: your reverse proxy's access log, the host's firewall or connection logs and your

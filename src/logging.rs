@@ -10,7 +10,8 @@
 //!   when something changed ([`crate::traffic`]); expiry sweeps that removed messages, forwards
 //!   or cancel records; forwards delivered, sampled per peer relay; a slate refused because its
 //!   sender's host is in `federation.deny_sender_hosts`, sampled, with the host name only.
-//!   Nothing per client.
+//!   Nothing per client (the one-time wrong-host attach line shows the IP only with
+//!   `client_identifiers`).
 //! - `debug`: the life of each message (post, delivery, ack, cancel, forward, each with its id
 //!   and result) and each connection opened and closed.
 //! - `trace`: every frame, Subscribe, Attach, Resume, Hold, Detach and limit refusal, with the
@@ -107,7 +108,10 @@ pub fn file_dropped() -> u64 {
 /// runs.
 pub fn init(cfg: &Log, with_file: bool) -> anyhow::Result<LogGuard> {
     let journald = std::env::var_os("JOURNAL_STREAM").is_some();
-    let console = EnvFilter::try_from_default_env().unwrap_or_else(|_| filter(&cfg.level));
+    let console = match std::env::var("RUST_LOG") {
+        Ok(v) if !v.trim().is_empty() => filter(&v),
+        _ => filter(&cfg.level),
+    };
     init_with(cfg, with_file, console, std::io::stderr, std::io::stderr().is_terminal(), journald)
 }
 
@@ -165,9 +169,9 @@ where
 /// whole frames, so it is not turned on by accident. A full filter such as
 /// `"debug,tungstenite=trace"` is used as written.
 pub fn filter(level: &str) -> EnvFilter {
-    match level.trim() {
+    match level.trim().to_ascii_lowercase().as_str() {
         l @ ("trace" | "debug") => EnvFilter::new(format!("info,epicmail={l}")),
-        other => EnvFilter::new(other),
+        _ => EnvFilter::new(level.trim()),
     }
 }
 
