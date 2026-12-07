@@ -14,7 +14,10 @@ What changes when you update:
   for example to deal with abuse; keep the logs short and private if you do. A restart applies it.
 - The log file is still on by default and still keeps message ids, sizes, results and timing for
   14 days. Existing files from 0.1.14 and earlier hold IPs: delete them after updating
-  (`/var/log/epicmail/epicmail.log*`, and and old journald entries: at the default level they can hold client IPs and prefixes too, so vacuum them, for example with `journalctl --vacuum-time=1s -u epicmail`).
+  (`/var/log/epicmail/epicmail.log*`). Old journald entries can hold client IPs and prefixes
+  too, even at the default level. Journald has no per-unit delete: `journalctl --rotate` then
+  `journalctl --vacuum-time=1s` clears the archived journal of every service on the host, or
+  you can let `MaxRetentionSec` age the entries out.
 - Your reverse proxy's access log and the host's own logs are outside Epicmail; this does not
   change them.
 - No change to the data, the wallets or the wire protocol. A 0.1.14 config passes `check-config`
