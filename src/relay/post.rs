@@ -94,16 +94,16 @@ impl Relay {
         if let Some((from, to, size)) = who {
             match &out {
                 PostOutcome::Stored { msgid, .. } => {
-                    tracing::debug!(ip = %ip, from = %from, to = %to, size, id = %msgid, result = label, "post")
+                    tracing::debug!(ip = %crate::logging::client_ip(ip), from = %from, to = %to, size, id = %msgid, result = label, "post")
                 }
                 PostOutcome::Forwarded { .. } => tracing::debug!(
-                    ip = %ip, from = %from, to = %to, size, peer = peer.as_deref().unwrap_or(""), result = label, "post"
+                    ip = %crate::logging::client_ip(ip), from = %from, to = %to, size, peer = peer.as_deref().unwrap_or(""), result = label, "post"
                 ),
                 PostOutcome::Refused(Refusal::Invalid(kind, _)) => {
-                    tracing::debug!(ip = %ip, from = %from, to = %to, size, result = "refused", reason = kind, "post")
+                    tracing::debug!(ip = %crate::logging::client_ip(ip), from = %from, to = %to, size, result = "refused", reason = kind, "post")
                 }
                 _ => {
-                    tracing::debug!(ip = %ip, from = %from, to = %to, size, result = "refused", reason = label, "post")
+                    tracing::debug!(ip = %crate::logging::client_ip(ip), from = %from, to = %to, size, result = "refused", reason = label, "post")
                 }
             }
         }

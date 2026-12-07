@@ -287,7 +287,7 @@ fn report(relay: &Relay, reporter: &mut Reporter, interval_s: u64) {
     for (net, b) in relay.traffic.take_over(if threshold == 0 { u64::MAX } else { threshold }) {
         crate::sampled!(
             warn,
-            net = %net,
+            net = %crate::logging::client_net_str(&net),
             bad_signatures = b.bad_signatures,
             invalid_posts = b.invalid_posts,
             interval_s,

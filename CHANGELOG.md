@@ -3,6 +3,23 @@
 Net changes per release. Configuration keys are in `packaging/epicmail.example.toml`; every
 release reads the data of every earlier one.
 
+## 0.1.15
+
+What changes when you update:
+- Logs hold no client IP addresses by default. Client IPs, network prefixes (/24, /48) and
+  shortened wallet addresses and txids no longer reach the log file, stderr or journald at any
+  level; those fields read `-`. Rate limits and everything else that needs the IP in memory work
+  as before, and the database never held IPs.
+- New option `[log] client_identifiers`, off by default. Set it to `true` to write them again,
+  for example to deal with abuse; keep the logs short and private if you do. A restart applies it.
+- The log file is still on by default and still keeps message ids, sizes, results and timing for
+  14 days. Existing files from 0.1.14 and earlier hold IPs: delete them after updating
+  (`/var/log/epicmail/epicmail.log*`, and journald entries if you ran at `debug` or `trace`).
+- Your reverse proxy's access log and the host's own logs are outside Epicmail; this does not
+  change them.
+- No change to the data, the wallets or the wire protocol. A 0.1.14 config passes `check-config`
+  as it is, and rollback is the previous binary.
+
 ## 0.1.14
 
 What changes when you update a default build:

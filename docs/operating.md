@@ -225,7 +225,15 @@ The relay logs to two outputs, each with its own level and format:
   warning on stderr and runs without the file; it never refuses to start because of it.
 
 So by default the journal holds `info` and the file holds everything down to `trace`, for
-looking back at what happened to one wallet or one message.
+looking back at what happened to one message.
+
+**Client identifiers are off by default.** `log.client_identifiers = false` keeps client IPs,
+network prefixes (/24, /48) and shortened mailbox, sender, recipient and txid keys out of every
+output at every level: those fields read `-`. Rate limits and everything else that needs the IP
+work from memory as before. Set `log.client_identifiers = true` only to deal with abuse, keep
+the file short (`log.file.keep`, journald `MaxRetentionSec`) and set it back afterwards. A
+change needs a restart. It does not reach your reverse proxy's access log or the host's own
+logs; check those separately.
 
 ### Levels
 
@@ -234,15 +242,16 @@ looking back at what happened to one wallet or one message.
 | `error` | The relay cannot do its job: store reads or writes failing, a listener stopped, the store writer thread dying, a panic. Act on every one. |
 | `warn` | Something bad outside the relay, or a capacity reached: a peer relay unreachable or refusing forwards, the store full (`store.max_bytes`), a network prefix sending more bad signatures or invalid posts in a summary interval than `log.warn_bad_requests`, the log file falling behind. |
 | `info` | The startup line (identity, version, switches), drain and stop. The traffic summary (below). Expiry sweeps that removed messages, forwards or cancel records. Forwards delivered to another relay, sampled per peer. A slate refused because its sender's host is denied (below), sampled, with the host name only. Nothing per client. |
-| `debug` | The life of each message: every post (client IP, shortened sender and recipient, size, message id, and stored, forwarded with the peer, or refused with the reason), every delivery and ack with its message id and shortened mailbox, every cancel, every forward attempt with the peer and the result. Each connection opened and closed, with the client IP, transport, duration and frame counts. |
-| `trace` | All of `debug`, and every frame received (type and size), every Subscribe, Attach and Resume with its result or the reason it was refused, Made refused, Hold, Detach, cancels pushed to wallets, `/v1/pull` proofs, and every request a limit refused, with the client IP. |
+| `debug` | The life of each message: every post (shortened sender and recipient, size, message id, and stored, forwarded with the peer, or refused with the reason), every delivery and ack with its message id and shortened mailbox, every cancel, every forward attempt with the peer and the result. Each connection opened and closed, with the transport, duration and frame counts. |
+| `trace` | All of `debug`, and every frame received (type and size), every Subscribe, Attach and Resume with its result or the reason it was refused, Made refused, Hold, Detach, cancels pushed to wallets, `/v1/pull` proofs, and every request a limit refused. |
 
 A bare `debug` or `trace` applies to the relay only; the libraries (HTTP, websocket, TLS) stay
 at `info`, because their own debug output can hold whole frames. A full filter such as
 `"info,epicmail::forward=trace"` is used as written. `RUST_LOG` overrides `log.level` (stderr
 only).
 
-Sample lines (text format; the file's JSON holds the same fields):
+Sample lines with `log.client_identifiers = true` (text format; the file's JSON holds the same
+fields). By default `ip`, `net`, `mailbox`, `from`, `to` and `txid` read `-`:
 
 ```
 DEBUG epicmail::relay::session: connected socket=7 ip=203.0.113.9
@@ -289,9 +298,11 @@ connection, so a prefix with many such wallets can show up here too.
 
 ### Privacy
 
-- **At `info`, `warn` and `error`** no line names a client: no IP, no address. Clients appear
-  only as network prefixes in the bad-request warning; peer relays by `domain:port`.
-- **At `debug` and `trace`** lines hold client IP addresses, shortened mailbox keys
+- **By default** (`log.client_identifiers = false`) no line at any level holds a client IP, a
+  network prefix or a shortened key; they read `-`. Lines still hold message ids, sizes, results,
+  timing and peer relays (`domain:port`). A message id with its timing is activity, so keep the
+  logs private.
+- **With `log.client_identifiers = true`** lines at `debug` and `trace` hold client IP addresses, shortened mailbox keys
   (`esYjKK…JDJd9y`: the first and last six characters, enough to follow one mailbox and to match
   a user's report, not enough to address mail), the domains in addresses, message ids, sizes and
   timing. That is personal data: a log at these levels shows who talked to whom and when. Keep
@@ -302,10 +313,10 @@ connection, so a prefix with many such wallets can show up here too.
   `tests/log_privacy.rs` runs two relays through posts, deliveries, a cancel, a forward, a mux/1
   session and bad requests with both outputs at `trace`, and fails if a line holds any of these.
 
-The log file is on by default, so a default install does log client IPs, to
-`/var/log/epicmail/` for 14 days. To log no client IPs at all, keep `log.level` at `info` and set
-`[log.file] enabled = false`, or its `level` to `info`; to keep them for less time, lower
-`log.file.keep` (or use `rotate = "hourly"`).
+The log file is on by default (`/var/log/epicmail/`, 14 days), and by default it holds no client
+IPs. If you turn `log.client_identifiers` on, lower `log.file.keep` (or use `rotate = "hourly"`)
+and set it back off afterwards. To keep the file's message ids and timing for less time, lower
+`keep` or set `[log.file] enabled = false`.
 
 Common fields: `socket` (a number local to the process), `ip`, `net`, `mailbox`, `from`, `to`,
 `id`, `size`, `txid` (shortened), `peer`, `transport`, `limit`, `result`, `reason`, `error`,
@@ -375,8 +386,8 @@ zcat -f /var/log/epicmail/epicmail*.log* | jq -c 'select(.id == "zyFkKokdcpfGjpz
 
   then `systemctl restart systemd-journald`. The unit file also sets a per-service rate limit
   (`LogRateLimitIntervalSec`, `LogRateLimitBurst`) as a backstop to the relay's own sampling. With
-  `log.level` at `debug` or `trace` the journal holds client IPs too; set its retention
-  accordingly.
+  `log.client_identifiers = true` and `log.level` at `debug` or `trace` the journal holds client
+  IPs too; set its retention accordingly.
 - **Docker.** The default `json-file` driver does not rotate. Use the `local` driver, which
   does, or set limits:
   `docker run --log-driver local --log-opt max-size=20m --log-opt max-file=5 ...`.

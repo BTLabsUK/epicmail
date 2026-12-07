@@ -261,7 +261,7 @@ impl Limiter {
     pub fn refused(&self, limit: &'static str, ip: IpAddr) {
         metrics::counter!("epicbox_limit_refusals_total", "limit" => limit).increment(1);
         self.traffic.add(Count::LimitRefusals, 1);
-        tracing::trace!(limit, ip = %ip, "limit refused a request");
+        tracing::trace!(limit, ip = %crate::logging::client_ip(ip), "limit refused a request");
     }
 
     /// Count a failed signature against the prefix, and for the log summary.

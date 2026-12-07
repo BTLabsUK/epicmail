@@ -12,20 +12,24 @@
 //!   sender's host is in `federation.deny_sender_hosts`, sampled, with the host name only.
 //!   Nothing per client.
 //! - `debug`: the life of each message (post, delivery, ack, cancel, forward, each with its id
-//!   and result) and each connection opened and closed, with the client IP.
+//!   and result) and each connection opened and closed.
 //! - `trace`: every frame, Subscribe, Attach, Resume, Hold, Detach and limit refusal, with the
-//!   reason when refused and the client IP.
+//!   reason when refused.
 //!
 //! `warn` and `error` lines that can repeat under load or attack go through
 //! [`sampled!`](crate::sampled): at most [`SAMPLE_PER_MIN`] per call site a minute, each carrying
 //! `suppressed`, the number dropped since the last one written.
 //!
-//! What a line may hold: mailbox keys and txids shortened with [`short`], peer relay host names
-//! and counts at every level; client IPs and message ids at `debug` and `trace` only. Never, at
-//! any level: full addresses or keys, slates, signatures, challenges or resume tokens.
+//! What a line may hold: peer relay host names
+//! and counts at every level; message ids at `debug` and `trace` only. Client IPs, network
+//! prefixes and shortened keys are written only with `log.client_identifiers = true`, and read
+//! `-` otherwise. Never, at any level: full addresses or keys, slates, signatures, challenges or
+//! resume tokens.
 
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use tracing_subscriber::fmt::MakeWriter;
@@ -36,6 +40,49 @@ use tracing_subscriber::{EnvFilter, Layer, Registry};
 use crate::address::parse_address;
 use crate::config::Log;
 use crate::logfile::{self, FileLog};
+
+/// Whether logs may carry client IPs, network prefixes and shortened addresses
+/// (`log.client_identifiers`). Off until [`init_with`] reads the config.
+static CLIENT_IDENTIFIERS: AtomicBool = AtomicBool::new(false);
+
+/// What a hidden identifier reads as in a log line.
+const HIDDEN: &str = "-";
+
+/// A client identifier as a log line shows it: the value when `log.client_identifiers` is on,
+/// `-` otherwise. The one place the option is checked; every log line that names a client IP,
+/// a network prefix or a shortened address goes through [`client_ip`], [`client_net`],
+/// [`short`] or [`short_addr`].
+#[derive(Default)]
+pub struct Identifier(String);
+
+impl std::fmt::Display for Identifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn identifier(on: bool, make: impl FnOnce() -> String) -> Identifier {
+    Identifier(if on { make() } else { HIDDEN.to_string() })
+}
+
+fn identifiers_on() -> bool {
+    CLIENT_IDENTIFIERS.load(Ordering::Relaxed)
+}
+
+/// A client IP for a log line.
+pub fn client_ip(ip: IpAddr) -> Identifier {
+    identifier(identifiers_on(), || ip.to_string())
+}
+
+/// A client's network prefix (/24, /48) for a log line.
+pub fn client_net(ip: IpAddr) -> Identifier {
+    identifier(identifiers_on(), || crate::limits::ip_prefix(ip, 24, 48))
+}
+
+/// A network prefix already formatted, for a log line.
+pub fn client_net_str(net: &str) -> Identifier {
+    identifier(identifiers_on(), || net.to_string())
+}
 
 /// Lines one sampled call site may write per minute.
 pub const SAMPLE_PER_MIN: u32 = 10;
@@ -76,6 +123,7 @@ pub fn init_with<W>(
 where
     W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
 {
+    CLIENT_IDENTIFIERS.store(cfg.client_identifiers, Ordering::Relaxed);
     let mut layers: Vec<Boxed> = vec![output(&cfg.format, console, ansi, no_time).with_filter(console_filter).boxed()];
     let mut guard = None;
     let mut file_error = None;
@@ -143,7 +191,11 @@ where
 /// A key, txid or other long identifier as a log line shows it: the first and last six
 /// characters. Enough to tell mailboxes apart and to match a user's report, not enough to
 /// address mail or link a line to a full address without the user's help.
-pub fn short(id: &str) -> String {
+pub fn short(id: &str) -> Identifier {
+    identifier(identifiers_on(), || short_text(id))
+}
+
+fn short_text(id: &str) -> String {
     let n = id.chars().count();
     if n <= 12 {
         return "…".repeat(n.min(1));
@@ -154,12 +206,16 @@ pub fn short(id: &str) -> String {
 }
 
 /// An Epicbox address as a log line shows it: the shortened key and the relay it names.
-pub fn short_addr(addr: &str) -> String {
+pub fn short_addr(addr: &str) -> Identifier {
+    identifier(identifiers_on(), || short_addr_text(addr))
+}
+
+fn short_addr_text(addr: &str) -> String {
     match parse_address(addr) {
         Ok(a) => match (a.domain, a.port) {
-            (Some(d), Some(p)) => format!("{}@{d}:{p}", short(&a.public_key)),
-            (Some(d), None) => format!("{}@{d}", short(&a.public_key)),
-            _ => short(&a.public_key),
+            (Some(d), Some(p)) => format!("{}@{d}:{p}", short_text(&a.public_key)),
+            (Some(d), None) => format!("{}@{d}", short_text(&a.public_key)),
+            _ => short_text(&a.public_key),
         },
         Err(_) => "malformed".into(),
     }
@@ -267,12 +323,24 @@ mod tests {
     #[test]
     fn short_forms_hide_most_of_the_key() {
         let k = "9rGnvFq1uG7aMNGGdhCWVn5yqVXCCRVqNtkBTXq3C9ykaZ4fDoMd";
-        assert_eq!(short(k), "9rGnvF…4fDoMd");
-        assert_eq!(short_addr(&format!("epicbox://{k}@relay.example:443")), "9rGnvF…4fDoMd@relay.example:443");
-        assert_eq!(short_addr(&format!("{k}@relay.example")), "9rGnvF…4fDoMd@relay.example");
-        assert_eq!(short_addr("not an address"), "malformed");
-        assert_eq!(short("abc"), "…");
-        assert_eq!(short(""), "");
+        assert_eq!(short_text(k), "9rGnvF…4fDoMd");
+        assert_eq!(short_addr_text(&format!("epicbox://{k}@relay.example:443")), "9rGnvF…4fDoMd@relay.example:443");
+        assert_eq!(short_addr_text(&format!("{k}@relay.example")), "9rGnvF…4fDoMd@relay.example");
+        assert_eq!(short_addr_text("not an address"), "malformed");
+        assert_eq!(short_text("abc"), "…");
+        assert_eq!(short_text(""), "");
+    }
+
+    #[test]
+    fn identifiers_read_dash_unless_the_option_is_on() {
+        let ip: IpAddr = "203.0.113.7".parse().unwrap();
+        assert_eq!(identifier(false, || ip.to_string()).to_string(), "-");
+        assert_eq!(identifier(true, || ip.to_string()).to_string(), "203.0.113.7");
+        // The global defaults to off.
+        assert_eq!(client_ip(ip).to_string(), "-");
+        assert_eq!(client_net(ip).to_string(), "-");
+        assert_eq!(short("abcdefghijklmnopqrstuvwxyz").to_string(), "-");
+        assert_eq!(short_addr("abcdefghijklmnopqrstuvwxyz@relay.example").to_string(), "-");
     }
 
     #[test]

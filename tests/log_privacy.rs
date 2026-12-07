@@ -1,7 +1,9 @@
 //! Both log outputs, at every level down to trace, while two relays serve posts, subscribes,
 //! deliveries, Made, a cancel, a forward, a mux/1 session (Attach, Mail, Ack, Hold, Detach,
 //! Resume) and bad requests: no line holds a full key or address, a slate, a signature, a
-//! challenge, a txid or a resume token. Client IPs, shortened keys and message ids may appear.
+//! challenge, a txid or a resume token. With the default config, which leaves
+//! `log.client_identifiers` off, no client IP, network prefix or shortened key appears either;
+//! message ids may.
 //! Each output keeps its own level. A separate test binary, because it installs the global log
 //! subscriber.
 
@@ -231,7 +233,7 @@ async fn no_level_of_either_output_holds_anything_private() {
         console.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("no {needle}:\n{console}"))
     };
     assert!(line(" traffic ").contains("posts_stored="));
-    assert!(line("many bad requests").contains("net=127.0.0.0/24"));
+    assert!(line("many bad requests").contains("net=-"));
     let denied = line("denied sender host");
     assert!(denied.contains(" INFO ") && denied.contains("host=pool.test"), "{denied}");
     assert!(line(" traffic ").contains("posts_denied_host="));
@@ -244,7 +246,7 @@ async fn no_level_of_either_output_holds_anything_private() {
             .find(|e| e["level"] == level && e["message"] == message)
             .unwrap_or_else(|| panic!("no {level} {message} in the file:\n{file}"))
     };
-    assert_eq!(find("DEBUG", "connected")["ip"], "127.0.0.1");
+    assert_eq!(find("DEBUG", "connected")["ip"], "-");
     assert_eq!(find("DEBUG", "disconnected")["transport"], "classic");
     let stored = find("DEBUG", "post");
     assert_eq!((stored["result"].as_str(), stored["id"].as_str()), (Some("stored"), Some(msgid.as_str())));
@@ -280,6 +282,11 @@ async fn no_level_of_either_output_holds_anything_private() {
         txid.into(),
     ];
     secrets.extend(mux_sigs);
+    // Default config: no client IP or prefix, no shortened key.
+    secrets.extend(["127.0.0.1".into(), "127.0.0.0".into(), "…".into()]);
+    for pk in [&alice.pk, &bob.pk, &carol.pk, &dave.pk] {
+        secrets.push(format!("{}…", &pk[..6]));
+    }
     for secret in &secrets {
         assert!(!console.contains(secret.as_str()), "console holds {secret}:\n{console}");
         assert!(!file.contains(secret.as_str()), "file holds {secret}:\n{file}");

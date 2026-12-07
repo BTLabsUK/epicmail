@@ -140,7 +140,7 @@ pub async fn run(relay: Arc<Relay>, ws: WebSocket, ip: IpAddr, permit: SocketPer
     };
     metrics::gauge!("epicbox_sockets").increment(1.0);
     let opened = Instant::now();
-    tracing::debug!(socket = id, ip = %ip, "connected");
+    tracing::debug!(socket = id, ip = %crate::logging::client_ip(ip), "connected");
     s.serve(ws, rx).await;
     let transport = if s.mux.is_some() { "mux/1" } else { "classic" };
     let (frames_in, frames_out) = (s.frames_in, s.frames_out);
@@ -148,7 +148,7 @@ pub async fn run(relay: Arc<Relay>, ws: WebSocket, ip: IpAddr, permit: SocketPer
     metrics::gauge!("epicbox_sockets").decrement(1.0);
     tracing::debug!(
         socket = id,
-        ip = %ip,
+        ip = %crate::logging::client_ip(ip),
         transport,
         duration_ms = opened.elapsed().as_millis() as u64,
         frames_in,

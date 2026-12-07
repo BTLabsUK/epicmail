@@ -47,7 +47,7 @@ impl Session {
     ) {
         tracing::warn!(
             socket = self.id,
-            peer_net = %crate::limits::ip_prefix(self.ip, 24, 48),
+            peer_net = %crate::logging::client_net(self.ip),
             mailbox = %mailbox.map(short).unwrap_or_default(),
             code,
             "push set refused"
@@ -134,7 +134,7 @@ impl Session {
             if set {
                 tracing::info!(
                     socket = self.id,
-                    peer_net = %crate::limits::ip_prefix(self.ip, 24, 48),
+                    peer_net = %crate::logging::client_net(self.ip),
                     mailbox = %short(k),
                     "push set"
                 );

@@ -241,6 +241,10 @@ pub struct Log {
     /// Bad signatures, or invalid posts, from one network prefix in one summary interval above
     /// which a warning names the prefix. 0: never.
     pub warn_bad_requests: u64,
+    /// Write client IP addresses, network prefixes and shortened wallet addresses to the logs
+    /// (file, stderr, journald). Off by default: those fields then read `-`. Rate limits and
+    /// everything else that needs the IP in memory work the same either way.
+    pub client_identifiers: bool,
     /// `[log.file]`: a second output, to a file the relay rotates itself.
     pub file: LogFile,
 }
@@ -428,6 +432,7 @@ impl Default for Log {
             level: "info".into(),
             summary_interval_s: 300,
             warn_bad_requests: 30,
+            client_identifiers: false,
             file: LogFile::default(),
         }
     }

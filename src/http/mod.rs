@@ -85,7 +85,7 @@ pub fn client_ip(peer: SocketAddr, headers: &HeaderMap, trusted: &[IpNet]) -> Ip
     if !is_trusted(&ip) {
         if headers.contains_key("x-forwarded-for") && !XFF_WARNED.swap(true, Ordering::Relaxed) {
             tracing::warn!(
-                peer_net = %crate::limits::ip_prefix(ip, 24, 48),
+                peer_net = %crate::logging::client_net(ip),
                 "X-Forwarded-For ignored from an untrusted peer; add the proxy to server.trusted_proxies if it is yours (logged once)"
             );
         }

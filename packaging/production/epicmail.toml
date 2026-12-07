@@ -26,6 +26,7 @@ allow = []
 forward_bare_cancel = true
 
 # The log file is on by default: /var/log/epicmail/epicmail.log at trace, rotated daily, 14 kept.
+# Logs hold no client IPs or shortened addresses unless [log] client_identifiers = true; leave it off.
 
 [limits]
 # Wallets that come through the onion service appear with Tor's per-circuit addresses

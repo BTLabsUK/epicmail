@@ -292,8 +292,8 @@ pub(super) async fn pull(
     relay.traffic.add(crate::traffic::Count::LoginsOk, keys.len() as u64);
     for p in &proven {
         match &p.key {
-            Ok(k) => tracing::trace!(ip = %ip, mailbox = %short(k), transport = "https", "pull proven"),
-            Err(reason) => tracing::trace!(ip = %ip, reason, transport = "https", "pull refused"),
+            Ok(k) => tracing::trace!(ip = %crate::logging::client_ip(ip), mailbox = %short(k), transport = "https", "pull proven"),
+            Err(reason) => tracing::trace!(ip = %crate::logging::client_ip(ip), reason, transport = "https", "pull refused"),
         }
     }
     let lease_ms = (h.lease_s.max(1) * 1000) as i64;
@@ -481,7 +481,7 @@ pub(super) async fn made(
         relay.registry.wake(&key);
     }
     if let Some(ids) = acked_ids {
-        tracing::debug!(ip = %ip, mailbox = %short(&key), ids = %ids, removed, refused, transport = "https", "acked");
+        tracing::debug!(ip = %crate::logging::client_ip(ip), mailbox = %short(&key), ids = %ids, removed, refused, transport = "https", "acked");
     }
     reply(R, StatusCode::OK, json!({"removed": removed, "refused": refused}))
 }

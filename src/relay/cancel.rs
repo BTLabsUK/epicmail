@@ -139,7 +139,7 @@ impl Relay {
             }
         }
         tracing::debug!(
-            ip = %ip,
+            ip = %crate::logging::client_ip(ip),
             txid = %short(&txid),
             by = %short(&requester),
             mailboxes = queues.len(),

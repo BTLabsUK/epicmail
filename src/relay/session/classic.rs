@@ -162,7 +162,7 @@ impl Session {
         let Some(key) = key.filter(|_| verified) else {
             self.sig_failed();
             metrics::counter!("epicbox_subscribe_total", "result" => "bad_signature").increment(1);
-            tracing::trace!(socket = self.id, ip = %self.ip, reason = "bad_signature", "subscribe refused");
+            tracing::trace!(socket = self.id, ip = %crate::logging::client_ip(self.ip), reason = "bad_signature", "subscribe refused");
             if let Some(k) = self.key.take() {
                 r.registry.unsubscribe_classic(&k, self.id);
                 // The message in flight was that key's: hand it back, or it blocks the next
@@ -362,7 +362,7 @@ impl Session {
                 && self.prev_challenge.as_ref().is_some_and(|p| sig::verify(&key, p, signature).is_ok()));
         if !ok_sig {
             self.sig_failed();
-            tracing::trace!(socket = self.id, ip = %self.ip, reason = "bad_signature", "made refused");
+            tracing::trace!(socket = self.id, ip = %crate::logging::client_ip(self.ip), reason = "bad_signature", "made refused");
             self.send(ws, json!({"type":"Error","kind":"InvalidSignature","description":"Invalid signature."})).await;
             return;
         }

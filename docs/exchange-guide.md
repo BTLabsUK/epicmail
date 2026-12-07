@@ -235,7 +235,7 @@ level = "debug"
 epicmail check-config --config /etc/epicmail/epicmail.toml && sudo systemctl restart epicmail
 ```
 
-The file rotates, compresses and prunes itself (daily, 14 files, 100 MB each at most). Trace and debug lines hold client IP addresses for as long as the files are kept.
+The file rotates, compresses and prunes itself (daily, 14 files, 100 MB each at most). By default they hold no client IP addresses or shortened keys; `[log] client_identifiers = true` adds them.
 
 **journald.** Cap the journal so it does not grow:
 

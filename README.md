@@ -344,7 +344,7 @@ default; `src/config.rs` is the reference.
 | `[limits]` | Sizes, rates per network prefix and per sender, socket and mailbox caps |
 | `[federation]` | Forwarding on or off, allow and deny lists, peer URLs, timeouts |
 | `[http_api]` | The `/v1` API: on or off, batch sizes, long polls, challenge window, lease |
-| `[log]` | Level and format of stderr (`RUST_LOG` overrides the level), the traffic summary, and `[log.file]`: a second output with its own level, rotated, compressed and pruned by the relay |
+| `[log]` | Level and format of stderr (`RUST_LOG` overrides the level), the traffic summary, `client_identifiers` (off: no client IPs or shortened addresses in logs), and `[log.file]`: a second output with its own level, rotated, compressed and pruned by the relay |
 
 Per-IP limits apply per network prefix (`/24` for IPv4, `/48` for IPv6). `server.trusted_proxies`
 must list the reverse proxy, or every client counts as the proxy. Sources many users share, such
@@ -363,24 +363,37 @@ The store holds what delivery needs: ciphertext slates, addresses, signatures, t
 delivery counts. It holds no client IPs. Deleted slates are overwritten where that costs no extra
 I/O, and `store.max_bytes` caps the live data.
 
-**Logs.** stderr (the journal) is at `info` by default and names no client: it holds the
-startup line, a traffic summary every five minutes in counts only (when anything changed),
-expiry sweeps, forwards per peer relay and problems. The log file, **on by default**
-(`/var/log/epicmail/epicmail.log` at `trace`, rotated daily, compressed, 14 days kept), and
-stderr at `debug` or `trace` hold **client IP addresses and shortened addresses** (the first and
-last six characters of the key, plus the domain), message ids and timing: personal data, to be
-kept short and private. To log no IPs, set `[log.file] enabled = false` and keep `log.level` at
-`info`; to keep them for less time, lower `log.file.keep` or journald's `MaxRetentionSec`
-([docs/operating.md](docs/operating.md#8-logging)). A relay that cannot write the file logs a
-warning and runs without it. No level ever logs full
-keys, slates, signatures, challenges or resume tokens. Metric labels carry outcomes and limit
-names only.
+**Logs.** By default Epicmail writes no client IP address, no network prefix (the /24 or /48 an
+IP falls in) and no shortened wallet address (the first and last six characters of a key) to
+any log: not the log file, not stderr, not the journal, at any level. Where a line would name
+one, it reads `-`. The relay still uses the IP in memory for rate limits and drops it when the
+connection or the limit window ends.
+
+What the logs do hold: the startup line, a traffic summary every five minutes in counts only
+(when anything changed), expiry sweeps, forwards per peer relay and problems; at `debug` and
+`trace`, message ids, sizes, results and timing. The log file is on by default
+(`/var/log/epicmail/epicmail.log` at `trace`, rotated daily, compressed, 14 days kept). A
+message id with its timing is not an address, but it is still activity, so keep the log private
+and lower `log.file.keep` or set `[log.file] enabled = false` if you want less of it. No level
+logs full keys, slates, signatures, challenges or resume tokens. Metric labels carry outcomes
+and limit names only.
+
+An operator who needs IPs, to deal with abuse for example, can set `[log] client_identifiers =
+true`. Client IPs, network prefixes and shortened addresses are then written to the logs at
+`info` (for warnings), `debug` and `trace`: personal data, to be kept short and private. Lower
+`log.file.keep` or journald's `MaxRetentionSec` to keep them for less time
+([docs/operating.md](docs/operating.md#8-logging)). The default does not cover anything outside
+Epicmail: your reverse proxy's access log, the host's firewall or connection logs and your
+hosting provider see client IPs by their own rules. Check them, and turn them off or shorten
+them if you want the same result. A relay that cannot write the file logs a warning and runs
+without it.
 
 ## Security
 
 - **Ciphertext only.** Wallets encrypt slates; the relay cannot read, forge or alter one. It does
-  see metadata (addresses, sizes, timing, client IPs on connections), so keep the database and
-  the proxy's access log private.
+  see metadata (addresses, sizes, timing, client IPs on connections) while it works, so keep
+  the database and the proxy's access log private; Epicmail's own logs leave out client IPs
+  by default.
 - **Random challenges.** The original protocol sends one fixed first challenge, so a first
   `Subscribe` signature never expires and can be replayed. epicmail never sends or accepts it.
   A replay and an old wallet's signature are the same bytes, which is why wallets before 3.5.2

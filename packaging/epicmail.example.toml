@@ -88,8 +88,9 @@ max_waiting = 10000              # long polls waiting at once in total
 [log]
 format = "text"                  # "text" or "json"
 level = "info"                   # console (journald) level: error, warn, info, debug, trace, or a
-                                 # tracing filter; debug and trace hold client IPs and shortened
-                                 # addresses (docs/operating.md, section 8; RUST_LOG overrides it)
+                                 # tracing filter (docs/operating.md, section 8; RUST_LOG overrides it)
+client_identifiers = false       # true: write client IPs, network prefixes and shortened addresses
+                                 # to every log output (for abuse handling); false: they read "-"
 summary_interval_s = 300         # seconds between traffic summaries at info; only when something changed
 warn_bad_requests = 30           # bad signatures or invalid posts from one /24 or /48 in one summary
                                  # interval above which a warning names the network; 0 = never
@@ -98,8 +99,8 @@ warn_bad_requests = 30           # bad signatures or invalid posts from one /24 
 enabled = true                   # if the path cannot be written, a warning and stderr only
 path = "/var/log/epicmail/epicmail.log"  # the systemd unit creates /var/log/epicmail (LogsDirectory);
                                  # the container image has it too (mount a volume there)
-level = "trace"                  # may be more verbose than the console; trace and debug hold client
-                                 # IPs and shortened addresses, so keep and share the file with care
+level = "trace"                  # may be more verbose than the console; message ids and timing at
+                                 # debug and trace; client IPs only with client_identifiers = true
 format = "json"                  # "json" or "text"
 rotate = "daily"                 # "hourly", "daily" or "size"
 max_size_mb = 100                # rotate before a file grows past this; with "size" the only trigger

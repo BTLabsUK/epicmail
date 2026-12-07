@@ -166,7 +166,7 @@ impl Session {
         let host: String = host.chars().take(64).collect();
         tracing::info!(
             socket = self.id,
-            ip = %self.ip,
+            ip = %crate::logging::client_ip(self.ip),
             host = ?host,
             "attach named a host this relay does not list; add it to server.aliases if wallets dial it"
         );
@@ -319,7 +319,7 @@ impl Session {
             let address = e.get("address").and_then(|a| a.as_str()).unwrap_or("");
             let signature = e.get("signature").and_then(|a| a.as_str()).unwrap_or("");
             let Some(key) = key else {
-                tracing::trace!(socket = self.id, ip = %self.ip, reason = "bad_address", "attach refused");
+                tracing::trace!(socket = self.id, ip = %crate::logging::client_ip(self.ip), reason = "bad_address", "attach refused");
                 out.push(json!({"mailbox":address,"ok":false,"code":"bad_address"}));
                 continue;
             };
@@ -347,7 +347,7 @@ impl Session {
                 } else {
                     self.sig_failed();
                 }
-                tracing::trace!(socket = self.id, ip = %self.ip, mailbox = %short(&key), reason = code, "attach refused");
+                tracing::trace!(socket = self.id, ip = %crate::logging::client_ip(self.ip), mailbox = %short(&key), reason = code, "attach refused");
                 out.push(json!({"mailbox":key,"ok":false,"code":code}));
                 continue;
             }
@@ -388,7 +388,7 @@ impl Session {
             return;
         }
         let Some((set, expires_at)) = self.relay.take_token(token) else {
-            tracing::trace!(socket = self.id, ip = %self.ip, reason = "token_unknown", "resume refused");
+            tracing::trace!(socket = self.id, ip = %crate::logging::client_ip(self.ip), reason = "token_unknown", "resume refused");
             self.send(ws, mux_error("token_unknown", "Token unknown, used or expired.", r#ref, None)).await;
             return;
         };
