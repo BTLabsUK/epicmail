@@ -363,10 +363,11 @@ The store holds what delivery needs: ciphertext slates, addresses, signatures, t
 delivery counts. It holds no client IPs. Deleted slates are overwritten where that costs no extra
 I/O, and `store.max_bytes` caps the live data.
 
-**Logs.** By default Epicmail writes no client IP address, no network prefix (the /24 or /48 an
-IP falls in) and no shortened wallet address (the first and last six characters of a key) to
-any log: not the log file, not stderr, not the journal, at any level. Where a line would name
-one, it reads `-`. The relay still uses the IP in memory for rate limits and drops it when the
+**Logs.** By default Epicmail is set up not to write a client IP address, a network prefix (the
+/24 or /48 an IP falls in) or a shortened wallet address (the first and last six characters of a
+key) to its logs: the log file, stderr and the journal, at any level. Where a line would name
+one, it reads `-`. This covers what Epicmail itself logs; see the last sentences below for what
+it does not. The relay still uses the IP in memory for rate limits and drops it when the
 connection or the limit window ends.
 
 What the logs do hold: the startup line, a traffic summary every five minutes in counts only
@@ -379,8 +380,8 @@ logs full keys, slates, signatures, challenges or resume tokens. Metric labels c
 and limit names only.
 
 An operator who needs IPs, to deal with abuse for example, can set `[log] client_identifiers =
-true`. Client IPs, network prefixes and shortened addresses are then written to the logs at
-a few `info` and `warn` lines and, at `debug` and `trace`, many more: personal data, to be kept short and private. Lower
+true`. Client IPs, network prefixes and shortened addresses are then written to the logs: a few
+`info` and `warn` lines and, at `debug` and `trace`, many more. That is personal data, to be kept short and private. Lower
 `log.file.keep` or journald's `MaxRetentionSec` to keep them for less time
 ([docs/operating.md](docs/operating.md#8-logging)). The default does not cover anything outside
 Epicmail: your reverse proxy's access log, the host's firewall or connection logs and your
